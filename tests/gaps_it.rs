@@ -2,7 +2,7 @@
 //! (`FERRUM_PROJECTS6_TEST_DATABASE_URL`, default `postgres://ferrum:ferrum@localhost:5432/ferrum_projects6_test`).
 //! The database is reset first.
 
-use chrono::{Duration, Utc};
+use chrono::{Datelike, Duration, Utc};
 use ferrum_kernel::tenant::NewTenant;
 use ferrum_kernel::{Ctx, Db, DbConfig, Doc, Error, HookRegistry, Kernel, KernelSettings, ListQuery, Result};
 use ferrum_meta::Catalog;
@@ -57,10 +57,13 @@ async fn fresh_kernel() -> Arc<Kernel> {
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_erp::packages().expect("ERP's packages"));
     packages.extend(ferrum_app_projects::packages().expect("app packages"));
+    let studio_pkgs: Vec<String> = ferrum_studio::packages().expect("Studio's packages").iter().map(|p| p.name().to_string()).collect();
+    packages.extend(ferrum_studio::packages().expect("Studio's packages"));
     let catalog = Catalog::from_packages(packages).expect("catalog");
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
     hooks.app("erp", &[], ferrum_app_erp::register);
+    hooks.app("studio", &studio_pkgs, ferrum_studio::register).own("studio", &studio_pkgs);
     ferrum_app_projects::register(&mut hooks);
     for source in ferrum_app_projects::reports() {
         ferrum_domain::reports::add_source(source);
@@ -144,7 +147,7 @@ async fn world() -> World {
             admin_email: "admin@acme.test".into(),
             admin_password: "Correct-Horse-9".into(),
             admin_name: None,
-            packages: vec!["projects".into(), "projects_erp".into()],
+            packages: vec!["projects".into(), "projects_erp".into(), "studio".into()],
             settings: Some(json!({"fiscal_year_start_month": 4})),
         })
         .await
@@ -182,6 +185,7 @@ async fn scenario() {
     import_check(&w).await;
     import_run(&w).await;
     code_changes(&w).await;
+    portfolio_dashboard(&w).await;
 }
 
 /// A key for one effect, through the gate as an agent asks.
@@ -1416,4 +1420,72 @@ async fn code_changes(w: &World) {
     let c = &changes(json!({"change_key": "github:acme/shop:commit:abc123"})).await[0];
     assert_eq!((c["author_name"].clone(), c["author_email"].clone()), (Value::Null, Value::Null), "{c:?}");
     assert_eq!(c["title"], json!(format!("{login_no}: sign in with a passkey")), "the change itself stays");
+}
+
+/// S8-A-PRJ: the portfolio dashboard Projects ships arrives with Studio, and every figure on it is read with the
+/// viewer's own rights (`projects_items_install_and_show_with_a_projects_user_rights`).
+async fn portfolio_dashboard(w: &World) {
+    use ferrum_studio::builder;
+    let (admin, pm, lead, mia) = (&w.admin, &reload(&w.users["pm"]).await, &reload(&w.users["lead"]).await, &reload(&w.users["mia"]).await);
+    let k = &pm.k;
+    let boards = builder::list(k, &admin.ctx, "Dashboard", None, None, Some("projects")).await.expect("the package's dashboards");
+    let board = boards
+        .as_array()
+        .or_else(|| boards["rows"].as_array())
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == json!("Projects portfolio"))
+        .cloned()
+        .unwrap_or_else(|| panic!("Projects portfolio is installed: {boards}"));
+    assert_eq!((board["is_standard"].clone(), board["package"].clone()), (json!(true), json!("projects")), "{board}");
+    let board: Uuid = board["id"].as_str().unwrap().parse().unwrap();
+    let read = |u: &U| {
+        let (k, ctx) = (u.k.clone(), u.ctx.clone());
+        async move {
+            let data = builder::dashboard_read(&k, &ctx, board, &serde_json::Map::new(), true)
+                .await
+                .unwrap_or_else(|e| panic!("the dashboard for {}: {e:?}", ctx.email));
+            data["items"].as_array().unwrap().iter().map(|i| (i["i"].as_str().unwrap().to_string(), i["widget"].clone())).collect::<HashMap<String, Value>>()
+        }
+    };
+    let value = |items: &HashMap<String, Value>, i: &str| dec(&items.get(i).unwrap_or_else(|| panic!("no {i}: {items:?}"))["value"]);
+
+    // What everyone counts before, so the figures below are the records made here.
+    let (before_pm, before_mia) = (read(pm).await, read(mia).await);
+    let today = Utc::now().date_naive();
+    let month_end = (today.with_day(1).unwrap() + chrono::Months::new(1)).pred_opt().unwrap();
+    let open = uid(&pm.insert("Project", json!({"project_name": "Dash Open", "company": w.cid, "end_date": month_end.to_string(), "budget": "1000"})).await);
+    let secret = uid(&pm
+        .insert(
+            "Project",
+            json!({"project_name": "Dash Secret", "company": w.cid, "proj_private": true, "end_date": month_end.to_string(),
+                                   "proj_members": [{"person": "lead@acme.test", "project_role": "Member"}]}),
+        )
+        .await);
+    for p in [open, secret] {
+        pm.insert("ProjectRisk", json!({"title": "Slip", "project": p.to_string(), "probability": "High", "impact": "High"})).await;
+        pm.insert("ProjectIssue", json!({"title": "Bug", "project": p.to_string()})).await;
+    }
+
+    // A Projects Manager counts both projects, both risks and both issues, and sees costs.
+    let seen = read(pm).await;
+    for (i, add) in [("open", 2), ("ending", 2), ("risks", 2), ("issues", 2)] {
+        assert_eq!(value(&seen, i) - value(&before_pm, i), Decimal::from(add), "{i}: {seen:?}");
+    }
+    assert!(seen.contains_key("money") && seen.contains_key("status") && seen.contains_key("matrix") && seen.contains_key("late"), "{seen:?}");
+    // A Projects User outside the private project counts only the open one, and is shown no costs.
+    let seen = read(mia).await;
+    for (i, add) in [("open", 1), ("ending", 1), ("risks", 1), ("issues", 1)] {
+        assert_eq!(value(&seen, i) - value(&before_mia, i), Decimal::from(add), "{i}: the private project is not counted: {seen:?}");
+    }
+    assert!(!seen.contains_key("money"), "costs are shared with Projects Managers only: {seen:?}");
+    // Its team member counts it.
+    let seen = read(lead).await;
+    assert!(value(&seen, "open") >= Decimal::from(2), "{seen:?}");
+    // Someone with no Projects role is not shown the dashboard at all.
+    let id =
+        admin.k.create_user(&admin.ctx, "outsider@acme.test", "outsider", Some("Correct-Horse-9"), &["Accounts Manager".into()], false).await.expect("user");
+    let outsider = admin.k.load_ctx(admin.ctx.tenant, id, None, "it".into()).await.unwrap();
+    let r = builder::dashboard_read(k, &outsider, board, &serde_json::Map::new(), false).await;
+    assert_eq!(r.as_ref().map_err(Error::code).unwrap_err(), "not_found", "{r:?}");
 }

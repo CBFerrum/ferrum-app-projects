@@ -30,6 +30,8 @@ ferrum-app-erp = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = 
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
 # Signing a Git host's sample webhook calls the way the host does (both already in the tree through the kernel).
+# The dashboard Projects ships, installed and read as Studio does (S8).
+ferrum-studio = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 hmac = "0.12"
 sha2 = "0.10"
 
