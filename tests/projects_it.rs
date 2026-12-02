@@ -957,6 +957,12 @@ async fn actions_keep_their_promises(k: &Arc<Kernel>, pm: &U, alice: &U, erp: Uu
     let link = |id: &str, field: &str| catalog.iter().find(|c| c.id == id).unwrap().output["properties"][field]["x-ferrum-link"].clone();
     assert_eq!(link("projects.project.set_baseline", "id"), json!("ProjectBaseline"));
     assert_eq!(link("projects.sprint.close", "moved_to"), json!("Sprint"));
+    for id in ["projects.task.make_milestone_invoice", "projects_erp.project.make_sales_invoice", "projects_erp.timesheet.make_sales_invoice"] {
+        assert_eq!(link(id, "id"), json!("SalesInvoice"), "{id}");
+    }
+    for id in ["projects.project.save_as_template", "projects.project.create_from_template"] {
+        assert_eq!(link(id, "id"), json!("Project"), "{id}");
+    }
     let rights = |id: &str| catalog.iter().find(|c| c.id == id).unwrap().permissions.clone();
     assert_eq!(rights("projects.project.complete"), ["Project:write"]);
     assert_eq!(rights("projects.change_request.approve"), ["ChangeRequest:submit"]);
