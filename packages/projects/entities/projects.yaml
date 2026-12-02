@@ -1,6 +1,7 @@
 - name: ActivityType
   label: Activity Type
   kind: master
+  agent: {money: false, decides: [billing_rate, costing_rate], sends: false}
   module: projects
   title_field: activity_type
   description: Kinds of work time is booked against, with default hourly rates and the service item used to invoice them.
@@ -14,6 +15,7 @@
 - name: ActivityCost
   label: Activity Cost
   kind: master
+  agent: {money: false, decides: true, sends: false}
   module: projects
   description: Per-user hourly rates for an activity type; they override the activity type's defaults.
   fields:
@@ -27,6 +29,7 @@
 - name: RateCard
   label: Rate Card
   kind: master
+  agent: {money: false, decides: true, sends: false}
   module: projects
   title_field: label
   description: "Hourly billing and costing rates for some time: what a rule names (project, customer, role on the project, person, activity) must match, and the day must fall within its dates. The rule naming a project wins, then one naming a customer, a role, a person, an activity, in that order; among equals the latest start. A rate left empty falls to the next rule, then to the person's activity cost, then to the activity type."
@@ -48,6 +51,7 @@
 - name: TaskStatus
   label: Task Status
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: status_name
   description: "A status a task can be in. What it means comes from its category (to do, in progress, done, cancelled), which the app reads; the name is the workspace's own."
@@ -69,6 +73,7 @@
 - name: TaskWorkflow
   label: Task Workflow
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: workflow_name
   description: "The statuses a project's tasks go through, in order; a new task takes the first. A project uses its own workflow, else its type's, else the default one."
@@ -81,6 +86,7 @@
 - name: ProjectType
   label: Project Type
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: type_name
   description: Kinds of project, each with the task workflow its projects use unless a project names its own.
@@ -135,6 +141,7 @@
 - name: Task
   label: Task
   kind: master
+  agent: {money: false, decides: [is_milestone, billing_percent], sends: false}
   module: projects
   title_field: subject
   company_scoped: true
@@ -190,7 +197,7 @@
     - {name: expected_dates, check: "doc.exp_end_date == null || doc.exp_start_date == null || doc.exp_end_date >= doc.exp_start_date", message: "Expected end date is before the expected start date"}
   actions:
     - {name: make_milestone_invoice, label: Create Milestone Invoice, permission: read, condition: "doc.is_milestone && doc.billing_percent > 0.0", confirm: "Create a draft sales invoice for this milestone's share of the contract value?",
-       contract: {effect: transactional_action, returns: {type: object, properties: {entity: {type: string, const: SalesInvoice}, id: {type: string, format: uuid, x-ferrum-link: SalesInvoice}, number: {type: [string, "null"]}}}, completion: "A draft sales invoice bills the milestone's share of the contract value; the milestone is marked billed only when that invoice is submitted"}}
+       contract: {agent: {money: false, destructive: false, decides: true}, effect: transactional_action, returns: {type: object, properties: {entity: {type: string, const: SalesInvoice}, id: {type: string, format: uuid, x-ferrum-link: SalesInvoice}, number: {type: [string, "null"]}}}, completion: "A draft sales invoice bills the milestone's share of the contract value; the milestone is marked billed only when that invoice is submitted"}}
   list: {columns: [number, subject, project, status, exp_end_date, progress], sort: created_at desc}
 
 - name: TimesheetDetail
@@ -217,6 +224,7 @@
 - name: Timesheet
   label: Timesheet
   kind: document
+  agent: {money: false, decides: false, sends: false}
   module: projects
   submittable: true
   company_scoped: true
@@ -248,14 +256,15 @@
     - {name: start_timer, label: Start Timer, docstatus: [0], permission: write,
        params: [{name: activity_type, type: link, to: ActivityType, label: Activity Type, required: true}, {name: project, type: link, to: Project, label: Project},
                 {name: task, type: link, to: Task, label: Task}, {name: description, type: text, label: Description}],
-       contract: {effect: transactional_action, returns: {type: object, properties: {running: {type: boolean}, hours_added: {type: string}}}, completion: "A timer runs on today's line for the activity, project and task; a timer that was running is stopped and its time added"}}
+       contract: {agent: {money: false, destructive: false, decides: false}, effect: transactional_action, returns: {type: object, properties: {running: {type: boolean}, hours_added: {type: string}}}, completion: "A timer runs on today's line for the activity, project and task; a timer that was running is stopped and its time added"}}
     - {name: stop_timer, label: Stop Timer, docstatus: [0], permission: write,
-       contract: {effect: transactional_action, returns: {type: object, properties: {running: {type: boolean}, hours_added: {type: string}}}, completion: "No timer runs on the timesheet; the time since it started is added to its line"}}
+       contract: {agent: {money: false, destructive: false, decides: false}, effect: transactional_action, returns: {type: object, properties: {running: {type: boolean}, hours_added: {type: string}}}, completion: "No timer runs on the timesheet; the time since it started is added to its line"}}
   list: {columns: [number, user, week_start, start_date, total_hours, status], sort: start_date desc}
 
 - name: ProjectPerson
   label: Person
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: user
   description: "What Projects knows of a person who records time: their manager (who approves their time where the workspace says so) and the hours they are expected to record a week (who is reminded)."
@@ -269,6 +278,7 @@
 - name: ProjectsSettings
   label: Projects Settings
   kind: settings
+  agent: {money: false, decides: true, sends: false}
   module: projects
   description: "Who approves timesheets (where the workspace asks for approval before a timesheet is submitted), and when people short of their week's hours are reminded."
   fields:

@@ -4,6 +4,7 @@
 - name: CodeChange
   label: Code Change
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: title
   description: A commit or a pull request from a Git host, linked to the tasks its text names.
