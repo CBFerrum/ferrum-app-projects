@@ -1319,6 +1319,13 @@ async fn code_changes(w: &World) {
     assert!(push("d-2", json!([commit("zzz000", "x")])).await.is_err(), "a delivery id is taken once");
     jobs().await;
     assert_eq!(changes(json!({"repository": "acme/shop", "kind": "Commit"})).await.len(), 3, "abc123, def456, fed789: each once");
+    // two deliveries of one commit taken at once still make one row (the unique change key decides)
+    push("d-3", json!([commit("race01", "race")])).await.expect("accepted");
+    push("d-4", json!([commit("race01", "race")])).await.expect("accepted");
+    let (a, b) = tokio::join!(k.run_jobs_once(1), k.run_jobs_once(1));
+    (a.unwrap(), b.unwrap());
+    jobs().await;
+    assert_eq!(changes(json!({"ref": "race01"})).await.len(), 1, "{:?}", admin.k.connection_inbound_log(&admin.ctx, gh, 5).await);
 
     // a_wrong_signature_is_refused
     let body = json!({"repository": {"full_name": "acme/shop"}, "commits": [commit("bad000", "forged")]}).to_string();
