@@ -520,6 +520,51 @@ async fn scenario() {
     assert_eq!(acc.get("Timesheet", ts4_id).await["status"], json!("Submitted"));
     acc.cancel("SalesInvoice", si2).await;
 
+    // Billed once, under a race: two drafts billing the same time submitted at one moment. The first to lock the
+    // timesheets bills it; the other then finds it billed. The timesheet is held locked until both submits wait on it.
+    let first = pm.action("Project", web, "make_sales_invoice", json!({"to_date": d1.to_string()})).await;
+    let first = acc.get("SalesInvoice", vid(&first)).await;
+    let copy = |l: &Value| json!({"item": l["item"], "qty": l["qty"], "price_list_rate": l["price_list_rate"], "discount_percent": "0", "proj_time_logs": l["proj_time_logs"]});
+    let second = admin
+        .insert(
+            "SalesInvoice",
+            json!({"company": first["company"], "customer": first["customer"], "project": first["project"], "currency": first["currency"],
+                   "items": first["items"].as_array().unwrap().iter().map(copy).collect::<Vec<_>>()}),
+        )
+        .await;
+    let (first, second) = (uid(&first), uid(&second));
+    let mut hold = k.db.pool.begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+    sqlx::query("select 1 from e_timesheet where tenant_id = $1 and id = $2 for update").bind(tenant).bind(ts3_id).execute(&mut *hold).await.unwrap();
+    let submit = |si: Uuid| {
+        let (k, ctx) = (acc.k.clone(), acc.ctx.clone());
+        tokio::spawn(async move { k.submit(&ctx, "SalesInvoice", si, None).await })
+    };
+    let (a, b) = (submit(first), submit(second));
+    for _ in 0..100 {
+        // Both wait: on this lock, or the second on the first (which waits on this one).
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity where datname = current_database() and pid <> $1 and cardinality(pg_blocking_pids(pid)) > 0",
+        )
+        .bind(holder)
+        .fetch_one(&k.db.pool)
+        .await
+        .unwrap();
+        if waiting >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    hold.commit().await.unwrap();
+    let (ra, rb) = (a.await.unwrap(), b.await.unwrap());
+    assert_eq!([ra.is_ok(), rb.is_ok()].iter().filter(|x| **x).count(), 1, "one invoice bills the time: {ra:?} / {rb:?}");
+    let (won, lost) = if ra.is_ok() { (first, second) } else { (second, first) };
+    let r = if ra.is_ok() { rb } else { ra };
+    assert!(invalid(&r, "already billed"), "{r:?}");
+    assert_eq!(dec(&pm.get("Project", web).await["proj_billed_amount"]), n("935"), "billed once");
+    acc.cancel("SalesInvoice", won).await;
+    pm.k.delete(&pm.ctx, "SalesInvoice", lost, None).await.expect("delete the draft that lost");
+
     // Cancel and amend keep the project figures exact.
     alice.cancel("Timesheet", ts1_id).await;
     let p = pm.get("Project", web).await;
