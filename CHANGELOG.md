@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.21.0
+
+Package `projects` 0.12.2: `CodeChange` (with its tasks) and six connection descriptions; package `projects_erp` 0.3.2
+(contracts). Needs the same platform as 0.11.0. No interface build: a code change's form and list are the records frame's.
+
+- **Code changes on tasks.** Commits and pull requests from GitHub, GitLab and Forgejo or Gitea (the forge Ferrum's Code
+  app runs) arrive through connections the package offers, each once, and are linked to the tasks whose numbers they name.
+- **Every action says what it does.** The ten older actions (Complete, the templates, the milestone and time invoices,
+  the timer, a change request's decision) are in the catalog with their effect; the records they make are links.
+- **A project's privacy and sharing reach its records through the platform** (one record at a time under its lock), not
+  by a statement of the app's own.
+- **Billed once, also under a race**: two invoices billing the same time, submitted at one moment, bill it once.
+
 ## 0.20.1
 
 Package `projects` 0.12.1 (contracts). Needs the same platform as 0.11.0. No interface or database change.
