@@ -27,7 +27,7 @@ impl DocHook for CodeChangeHook {
                 .fetch_all(&mut **hc.tx)
                 .await?
         };
-        doc.insert("tasks".into(), Value::Array(found.into_iter().map(|t| json!({"task": t.to_string()})).collect()));
+        doc.insert("tasks".into(), Value::Array(found.into_iter().map(|t| json!({"id": Uuid::now_v7().to_string(), "task": t.to_string()})).collect()));
         Ok(())
     }
 }

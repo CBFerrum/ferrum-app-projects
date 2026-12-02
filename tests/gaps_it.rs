@@ -1331,7 +1331,8 @@ async fn code_changes(w: &World) {
     push("d-3", json!([commit("race01", "race")])).await.expect("accepted");
     push("d-4", json!([commit("race01", "race")])).await.expect("accepted");
     let (a, b) = tokio::join!(k.run_jobs_once(1), k.run_jobs_once(1));
-    (a.unwrap(), b.unwrap());
+    a.unwrap();
+    b.unwrap();
     jobs().await;
     assert_eq!(changes(json!({"ref": "race01"})).await.len(), 1, "{:?}", admin.k.connection_inbound_log(&admin.ctx, gh, 5).await);
 
