@@ -64,7 +64,7 @@ const SHARED_TABLES: [(&str, &str, &str, &str); 3] = [
 /// id order under their row locks, through the kernel's derived write (no audit line or event: the project's own
 /// `update` line records the change). An entity or field the workspace lacks is skipped.
 async fn mirror(hc: &mut HookCtx<'_>, project: Uuid, (entity, table, link, flag): (&str, &str, &str, &str), value: bool) -> Result<()> {
-    if !hc.ctx.schema.entity(entity).is_some_and(|e| e.field(flag).is_some()) {
+    if hc.ctx.schema.entity(entity).is_none_or(|e| e.field(flag).is_none()) {
         return Ok(());
     }
     let sql = format!("select id from {table} where tenant_id = $1 and {link} = $2 and {flag} is distinct from $3 order by id for update");
