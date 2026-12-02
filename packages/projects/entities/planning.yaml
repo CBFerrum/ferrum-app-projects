@@ -1,6 +1,7 @@
 - name: ProjectRisk
   label: Risk
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: title
   company_scoped: true
@@ -22,6 +23,7 @@
 - name: ProjectIssue
   label: Issue
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: title
   company_scoped: true
@@ -42,6 +44,7 @@
 - name: ChangeRequest
   label: Change Request
   kind: document
+  agent: {money: false, decides: false, sends: false}
   submittable: true
   module: projects
   title_field: title
@@ -63,14 +66,15 @@
     - {name: decision_note, type: text, read_only: true, no_copy: true}
   actions:
     - {name: approve, label: Approve, permission: submit, condition: "doc.docstatus == 1 && doc.decision == 'Pending'", params: [{name: note, type: text, label: Note}],
-       contract: {effect: transactional_action, returns: {type: object, properties: {decision: {type: string}}}, completion: "The change request is Approved and the project's plan moved by its effects, the first plan kept as its baseline"}}
+       contract: {agent: {money: false, destructive: false, decides: true}, effect: transactional_action, returns: {type: object, properties: {decision: {type: string}}}, completion: "The change request is Approved and the project's plan moved by its effects, the first plan kept as its baseline"}}
     - {name: reject, label: Reject, permission: submit, condition: "doc.docstatus == 1 && doc.decision == 'Pending'", params: [{name: note, type: text, label: Note}],
-       contract: {effect: transactional_action, returns: {type: object, properties: {decision: {type: string}}}, completion: "The change request is Rejected; the project is unchanged"}}
+       contract: {agent: {money: false, destructive: false, decides: true}, effect: transactional_action, returns: {type: object, properties: {decision: {type: string}}}, completion: "The change request is Rejected; the project is unchanged"}}
   list: {columns: [number, title, project, decision, hours_impact, days_impact], sort: created_at desc}
 
 - name: ResourceAllocation
   label: Resource Allocation
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: person
   company_scoped: true
@@ -98,6 +102,7 @@
 - name: Portfolio
   label: Portfolio
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: portfolio_name
   fields:
@@ -122,6 +127,7 @@
 - name: ProjectBaseline
   label: Baseline
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: baseline_name
   company_scoped: true
@@ -147,6 +153,7 @@
 - name: ProjectUpdate
   label: Status Update
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: health
   company_scoped: true
@@ -168,6 +175,7 @@
 - name: Sprint
   label: Sprint
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: sprint_name
   company_scoped: true
@@ -199,6 +207,7 @@
       condition: "doc.state == 'Planned'"
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {state: {type: string}, committed_points: {type: string}, committed_tasks: {type: integer}}}
         completion: "The sprint is Active, with the points and tasks committed at its start recorded; its project has no other active sprint"
     - name: close
@@ -209,6 +218,7 @@
       params: [{name: move_open_to, type: link, to: Sprint, label: Move Open Tasks To, description: "A planned sprint of the same project; empty: the backlog"}]
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {state: {type: string}, completed_points: {type: string}, completed_tasks: {type: integer}, carried_over: {type: integer}, moved_to: {type: [string, "null"], format: uuid, x-ferrum-link: Sprint}}}
         completion: "The sprint is Closed with what was done recorded; every task of it that was not done or cancelled is in the sprint named, or in the backlog"
   list: {columns: [sprint_name, project, start_date, end_date, state], sort: start_date desc}
