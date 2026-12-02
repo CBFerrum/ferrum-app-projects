@@ -481,3 +481,93 @@ connections:
                 state: "payload.pull_request.merged ? 'merged' : payload.pull_request.state", happened_at: payload.pull_request.updated_at}
           create: {provider: "'Forgejo'", repository: payload.repository.full_name, kind: "'Pull Request'",
                    ref: "string(payload.pull_request.number)", url: payload.pull_request.html_url, author_name: payload.pull_request.user.login}
+
+# S8-A-PRJ: the portfolio dashboard Projects ships (Studio's items; they arrive when Studio is installed). Every
+# figure is read with the viewer's own rights: a private project, risk or issue counts only for its team and managers,
+# and costs are shared with Projects Managers alone.
+studio:
+  - entity: NumberCard
+    name: Projects open
+    record:
+      module: projects
+      format: int
+      description: Projects that are neither completed nor cancelled
+      spec: {entity: Project, filters: [[status, "not in", [Completed, Cancelled]], [proj_is_template, "=", false]], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: NumberCard
+    name: Projects ending this month
+    record:
+      module: projects
+      format: int
+      description: Open projects whose expected end falls in this month
+      spec: {entity: Project, filters: [[status, "not in", [Completed, Cancelled]], [proj_is_template, "=", false]], measures: [{fn: count}],
+             date_range: {field: end_date, from: start_of_month, to: end_of_month}}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: NumberCard
+    name: Project risks open
+    record:
+      module: projects
+      format: int
+      direction: Lower is better
+      spec: {entity: ProjectRisk, filters: [[status, "in", [Open, Mitigating]]], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: NumberCard
+    name: Project issues open
+    record:
+      module: projects
+      format: int
+      direction: Lower is better
+      spec: {entity: ProjectIssue, filters: [[status, "in", [Open, In Progress]]], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: DashboardChart
+    name: Projects by status
+    record:
+      module: projects
+      chart_type: donut
+      source: query
+      spec: {entity: Project, filters: [[proj_is_template, "=", false]], group_by: [{field: status}], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: DashboardChart
+    name: Project budget against cost
+    record:
+      module: projects
+      chart_type: bar
+      source: query
+      x_field: project_name
+      y_fields: ["sum(budget)", "sum(proj_costing_amount)"]
+      spec: {entity: Project, filters: [[status, "not in", [Completed, Cancelled]], [proj_is_template, "=", false]], group_by: [{field: project_name}],
+             measures: [{fn: sum, field: budget}, {fn: sum, field: proj_costing_amount}], sort: [{by: "sum(budget)", dir: desc}], limit: 20}
+      sharing: roles
+      roles: [{role: Projects Manager}]
+  - entity: DashboardChart
+    name: Project risks by probability and impact
+    record:
+      module: projects
+      chart_type: matrix
+      x_field: impact
+      group_field: probability
+      source: query
+      spec: {entity: ProjectRisk, filters: [[status, "in", [Open, Mitigating]]], group_by: [{field: impact}, {field: probability}], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: Dashboard
+    name: Projects portfolio
+    record:
+      module: projects
+      refresh_interval: 300
+      layout:
+        - {i: open, x: 0, y: 0, w: 3, h: 2, type: card, card: Projects open}
+        - {i: ending, x: 3, y: 0, w: 3, h: 2, type: card, card: Projects ending this month}
+        - {i: risks, x: 6, y: 0, w: 3, h: 2, type: card, card: Project risks open}
+        - {i: issues, x: 9, y: 0, w: 3, h: 2, type: card, card: Project issues open}
+        - {i: status, x: 0, y: 2, w: 4, h: 4, type: chart, chart: Projects by status}
+        - {i: money, x: 4, y: 2, w: 8, h: 4, type: chart, chart: Project budget against cost}
+        - {i: matrix, x: 0, y: 6, w: 6, h: 4, type: chart, chart: Project risks by probability and impact}
+        - {i: late, x: 6, y: 6, w: 6, h: 4, type: list, label: Overdue tasks, entity: Task, filters: {status: Overdue}, fields: [subject, project, exp_end_date], sort: "exp_end_date asc", limit: 10}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
