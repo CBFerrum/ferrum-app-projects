@@ -1,0 +1,30 @@
+# Code changes (S14-5): commits and pull requests a Git host tells the workspace about through a connection the
+# package offers (connections below in package.yaml), each linked to the tasks its text names by number.
+
+- name: CodeChange
+  label: Code Change
+  kind: master
+  module: projects
+  title_field: title
+  description: A commit or a pull request from a Git host, linked to the tasks its text names.
+  fields:
+    - {name: change_key, type: data, required: true, unique: true, read_only: true, hidden: true, description: "provider:repository:kind:ref"}
+    - {name: provider, type: data, read_only: true, in_filter: true}
+    - {name: repository, type: data, read_only: true, in_list: true, in_filter: true}
+    - {name: kind, type: select, options: [Commit, Pull Request], read_only: true, in_list: true, in_filter: true}
+    - {name: ref, type: data, read_only: true, description: "A commit's id, a pull request's number"}
+    - {name: title, type: data, read_only: true, in_list: true}
+    - {name: text, type: text, read_only: true, description: "The message, or the pull request's title, branch and description"}
+    - {name: url, type: url, read_only: true}
+    - {name: state, type: data, read_only: true, in_list: true, in_filter: true}
+    - {name: author_name, type: data, read_only: true}
+    - {name: author_email, type: email, read_only: true}
+    - {name: happened_at, type: datetime, read_only: true, in_list: true}
+    - {name: tasks, type: table, of: CodeChangeTask, read_only: true, description: "The tasks whose numbers its title or text names (at most 20), found again whenever it changes"}
+  list: {columns: [repository, kind, title, state, happened_at], sort: happened_at desc}
+
+- name: CodeChangeTask
+  label: Code Change Task
+  kind: child
+  fields:
+    - {name: task, type: link, to: Task, required: true, in_list: true}

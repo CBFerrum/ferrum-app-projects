@@ -1,5 +1,5 @@
 package: projects
-version: 0.12.1
+version: 0.12.2
 label: Projects
 description: Projects with task trees, dependencies and milestones, timesheets with costing and billing, activity rates, milestone and time-and-materials invoicing, and project profitability.
 # Projects and customers are shared records; invoicing through ERP comes with the projects_erp
@@ -69,7 +69,7 @@ modules:
     label: Projects
     icon: briefcase
     order: 50
-    items: [Project, Task, Sprint, Timesheet, ProjectRisk, ProjectIssue, ProjectUpdate, ChangeRequest, ProjectBaseline, ResourceAllocation, Portfolio, ActivityType, ActivityCost, RateCard, TaskStatus, TaskWorkflow, ProjectType, ProjectPerson, TaskImport, TaskImportMapping, ProjectsSettings, report:project_profitability, report:earned_value,
+    items: [Project, Task, Sprint, Timesheet, ProjectRisk, ProjectIssue, ProjectUpdate, ChangeRequest, ProjectBaseline, ResourceAllocation, Portfolio, ActivityType, ActivityCost, RateCard, TaskStatus, TaskWorkflow, ProjectType, ProjectPerson, TaskImport, TaskImportMapping, CodeChange, ProjectsSettings, report:project_profitability, report:earned_value,
             report:timesheet_summary, report:task_overview, report:workload, report:portfolio_overview]
 
 roles:
@@ -94,6 +94,8 @@ roles:
       - {entity: TaskImportMapping, read: true, write: true, create: true, delete: true}
       - {entity: ResourceAllocation, read: true, write: true, create: true, delete: true, export: true}
       - {entity: Portfolio, read: true, write: true, create: true, delete: true}
+      # Code changes come only from a Git host's connection (written as the system): people read and remove them.
+      - {entity: CodeChange, read: true, delete: true, export: true}
       - {entity: TaskStatus, read: true, write: true, create: true, delete: true}
       - {entity: TaskWorkflow, read: true, write: true, create: true, delete: true}
       - {entity: ProjectType, read: true, write: true, create: true, delete: true}
@@ -133,6 +135,7 @@ roles:
       - {entity: TaskImport, read: true, write: true, create: true, delete: true, via: project.proj_project_manager}
       - {entity: ResourceAllocation, read: true, if_owner: true}
       - {entity: Portfolio, read: true}
+      - {entity: CodeChange, read: true}
       - {entity: Project, read: true, where: {proj_private: false}}
       - {entity: Project, read: true, via: proj_members.person}
       - {entity: Project, read: true, write: true, via: proj_members.manager}
@@ -177,6 +180,7 @@ personal_data:
   - {entity: ProjectBaseline, match: taken_by, erase: [taken_by]}
   - {entity: ProjectUpdate, match: author, erase: [author]}
   - {entity: RateCard, match: user, retain: "Costing records"}
+  - {entity: CodeChange, match: author_email, erase: [author_name, author_email]}
 # What a workspace used to add by hand: a timesheet asks the approvers the app names (its projects' managers, or the
 # person's manager, as Projects Settings says; never the person themselves), and goes straight through when it names none.
 approvals:
@@ -359,3 +363,121 @@ automations:
         effects:
           - {type: message, template: projects.task_due, to: ["expr:item.user"], channels: [inapp],
              values: {task: "doc.subject", number: "doc.number", due: "doc.exp_end_date"}}
+
+# Code changes from a Git host (S14-5), offered turned off: an administrator takes one up in Administration,
+# Connections, stores its `hook_secret` and gives the connection's inbound address to the host as a webhook for that
+# one event. Each commit or pull request becomes one CodeChange (its `change_key`), linked to the tasks its text names.
+# Ferrum's own forge (Forgejo, run by Cloud for the Code app) is the Forgejo pair. Nothing is ever sent to `base`: the
+# platform asks a description to name one. No host is named in Rust: another host is another description.
+connections:
+  - name: git_github_commits
+    label: "GitHub: pushes"
+    description:
+      base: https://api.github.com
+      meta: {label: "GitHub: pushes", notes: "A repository webhook for the push event only, content type application/json, with this secret."}
+      inbound:
+        verify: {type: signature, header: x-hub-signature-256, prefix: "sha256=", secret: hook_secret}
+        delivery_header: x-github-delivery
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          items_at: /commits
+          by: {change_key: {expr: "'github:' + payload.repository.full_name + ':commit:' + item.id", required: true}}
+          set: {title: "item.message.split('\\n')[0]", text: item.message}
+          create: {provider: "'GitHub'", repository: payload.repository.full_name, kind: "'Commit'", ref: item.id, url: item.url,
+                   author_name: item.author.name, author_email: item.author.email, happened_at: item.timestamp}
+  - name: git_github_pull_requests
+    label: "GitHub: pull requests"
+    description:
+      base: https://api.github.com
+      meta: {label: "GitHub: pull requests", notes: "A repository webhook for the pull request event only, content type application/json, with this secret."}
+      inbound:
+        verify: {type: signature, header: x-hub-signature-256, prefix: "sha256=", secret: hook_secret}
+        delivery_header: x-github-delivery
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          by: {change_key: {expr: "'github:' + payload.repository.full_name + ':pr:' + string(payload.pull_request.number)", required: true}}
+          set: {title: payload.pull_request.title,
+                text: "payload.pull_request.title + '\\n' + payload.pull_request.head.ref + '\\n' + (has(payload.pull_request.body) && payload.pull_request.body != null ? payload.pull_request.body : '')",
+                state: "payload.pull_request.merged ? 'merged' : payload.pull_request.state", happened_at: payload.pull_request.updated_at}
+          create: {provider: "'GitHub'", repository: payload.repository.full_name, kind: "'Pull Request'",
+                   ref: "string(payload.pull_request.number)", url: payload.pull_request.html_url, author_name: payload.pull_request.user.login}
+  - name: git_gitlab_commits
+    label: "GitLab: pushes"
+    description:
+      base: https://gitlab.com
+      meta: {label: "GitLab: pushes", notes: "A project webhook for push events only, with this secret as its secret token. A GitLab of your own: nothing is sent to the base, so it can stay."}
+      inbound:
+        verify: {type: token, header: x-gitlab-token, secret: hook_secret}
+        delivery_header: x-gitlab-event-uuid
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          items_at: /commits
+          by: {change_key: {expr: "'gitlab:' + payload.project.path_with_namespace + ':commit:' + item.id", required: true}}
+          set: {title: "item.message.split('\\n')[0]", text: item.message}
+          create: {provider: "'GitLab'", repository: payload.project.path_with_namespace, kind: "'Commit'", ref: item.id, url: item.url,
+                   author_name: item.author.name, author_email: item.author.email, happened_at: item.timestamp}
+  - name: git_gitlab_merge_requests
+    label: "GitLab: merge requests"
+    description:
+      base: https://gitlab.com
+      meta: {label: "GitLab: merge requests", notes: "A project webhook for merge request events only, with this secret as its secret token."}
+      inbound:
+        verify: {type: token, header: x-gitlab-token, secret: hook_secret}
+        delivery_header: x-gitlab-event-uuid
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          by: {change_key: {expr: "'gitlab:' + payload.project.path_with_namespace + ':pr:' + string(payload.object_attributes.iid)", required: true}}
+          set: {title: payload.object_attributes.title,
+                text: "payload.object_attributes.title + '\\n' + payload.object_attributes.source_branch + '\\n' + (has(payload.object_attributes.description) && payload.object_attributes.description != null ? payload.object_attributes.description : '')",
+                state: payload.object_attributes.state, happened_at: payload.object_attributes.updated_at}
+          create: {provider: "'GitLab'", repository: payload.project.path_with_namespace, kind: "'Pull Request'",
+                   ref: "string(payload.object_attributes.iid)", url: payload.object_attributes.url, author_name: payload.user.username}
+  - name: git_forgejo_commits
+    label: "Forgejo or Gitea: pushes"
+    description:
+      base: https://codeberg.org
+      meta: {label: "Forgejo or Gitea: pushes", notes: "A repository webhook (Forgejo or Gitea kind) for push events only, POST, application/json, with this secret. Ferrum's own forge is one: nothing is sent to the base, so it can stay."}
+      inbound:
+        verify: {type: signature, header: x-gitea-signature, secret: hook_secret}
+        delivery_header: x-gitea-delivery
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          items_at: /commits
+          by: {change_key: {expr: "'forgejo:' + payload.repository.full_name + ':commit:' + item.id", required: true}}
+          set: {title: "item.message.split('\\n')[0]", text: item.message}
+          create: {provider: "'Forgejo'", repository: payload.repository.full_name, kind: "'Commit'", ref: item.id, url: item.url,
+                   author_name: item.author.name, author_email: item.author.email, happened_at: item.timestamp}
+  - name: git_forgejo_pull_requests
+    label: "Forgejo or Gitea: pull requests"
+    description:
+      base: https://codeberg.org
+      meta: {label: "Forgejo or Gitea: pull requests", notes: "A repository webhook (Forgejo or Gitea kind) for pull request events only, POST, application/json, with this secret."}
+      inbound:
+        verify: {type: signature, header: x-gitea-signature, secret: hook_secret}
+        delivery_header: x-gitea-delivery
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          by: {change_key: {expr: "'forgejo:' + payload.repository.full_name + ':pr:' + string(payload.pull_request.number)", required: true}}
+          set: {title: payload.pull_request.title,
+                text: "payload.pull_request.title + '\\n' + payload.pull_request.head.ref + '\\n' + (has(payload.pull_request.body) && payload.pull_request.body != null ? payload.pull_request.body : '')",
+                state: "payload.pull_request.merged ? 'merged' : payload.pull_request.state", happened_at: payload.pull_request.updated_at}
+          create: {provider: "'Forgejo'", repository: payload.repository.full_name, kind: "'Pull Request'",
+                   ref: "string(payload.pull_request.number)", url: payload.pull_request.html_url, author_name: payload.pull_request.user.login}

@@ -173,6 +173,7 @@ async fn scenario() {
     shipped_automations(&w).await;
     import_check(&w).await;
     import_run(&w).await;
+    code_changes(&w).await;
 }
 
 /// A key for one effect, through the gate as an agent asks.
@@ -1232,4 +1233,172 @@ async fn import_run(w: &World) {
     let r = lead.try_action("TaskImport", late, "run", json!({})).await;
     assert!(r.is_err(), "{r:?}");
     assert_eq!(count(p7).await, 0);
+}
+
+/// A connection made from the description the package offers, with a test secret, switched on.
+async fn take_up(admin: &U, name: &str, secret: &str) -> Uuid {
+    let package = ferrum_app_projects::packages().unwrap().into_iter().find(|p| p.name() == "projects").unwrap();
+    let offer = package.manifest.connections.iter().find(|c| c["name"] == json!(name)).unwrap_or_else(|| panic!("{name} is offered")).clone();
+    let input: ferrum_kernel::connections::ConnectionInput =
+        serde_json::from_value(json!({"name": name, "label": name, "description": offer["description"], "secrets": {"hook_secret": secret}, "enabled": true}))
+            .unwrap();
+    admin.k.save_connection_def(&admin.ctx, None, &input).await.unwrap_or_else(|e| panic!("{name}: {e:?}"))
+}
+
+/// `sha256` HMAC of `body` under `secret`, in lowercase hex.
+fn signed(secret: &str, body: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body.as_bytes());
+    mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// S14-5 (PROJ-GIT, the Git part): a Git host's pushes and pull requests arrive through a connection the package
+/// offers, verified as its description says, each commit or pull request once, linked to the tasks its text names.
+async fn code_changes(w: &World) {
+    const SECRET: &str = "hook-secret-for-tests";
+    let (admin, pm, lead) = (&w.admin, &reload(&w.users["pm"]).await, &reload(&w.users["lead"]).await);
+    let k = &pm.k;
+    let none = std::collections::BTreeMap::new();
+    let hdr = |h: &[(&str, &str)]| h.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<std::collections::BTreeMap<_, _>>();
+    let jobs = || async { while k.run_jobs_once(4).await.unwrap() > 0 {} };
+    let project = uid(&pm.insert("Project", json!({"project_name": "Shop", "company": w.cid})).await);
+    let task = |subject: &str| {
+        let body = json!({"subject": subject, "project": project.to_string()});
+        async move { pm.insert("Task", body).await }
+    };
+    let (login, cart) = (task("Login").await, task("Cart").await);
+    let (login_no, cart_no) = (login["number"].as_str().unwrap().to_string(), cart["number"].as_str().unwrap().to_string());
+    let changes = |filters: Value| pm.list("CodeChange", filters);
+    let linked = |c: &Doc| c["tasks"].as_array().unwrap().iter().map(|r| r["task"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+    // github_sample_maps, push_links_named_tasks (a push as GitHub sends it: docs.github.com webhook-events, push)
+    let gh = take_up(admin, "git_github_commits", SECRET).await;
+    let push = |delivery: &str, commits: Value| {
+        let body = json!({"ref": "refs/heads/main", "repository": {"full_name": "acme/shop"}, "pusher": {"name": "dev"}, "commits": commits}).to_string();
+        let (k, sig, delivery) = (k.clone(), format!("sha256={}", signed(SECRET, &body)), delivery.to_string());
+        async move {
+            k.connection_inbound(
+                gh,
+                &hdr(&[("x-hub-signature-256", &sig), ("x-github-delivery", &delivery)]),
+                &std::collections::BTreeMap::new(),
+                body.as_bytes(),
+            )
+            .await
+        }
+    };
+    let commit = |id: &str, message: &str| {
+        json!({"id": id, "message": message, "timestamp": "2026-12-01T10:15:00+05:30", "url": format!("https://github.com/acme/shop/commit/{id}"),
+               "author": {"name": "Dev One", "email": "dev@acme.test", "username": "dev1"}})
+    };
+    let first = format!("{login_no}: sign in with a passkey\n\nAlso touches {cart_no} and TASK-99999");
+    push("d-1", json!([commit("abc123", &first), commit("def456", "chore: tidy")])).await.expect("accepted");
+    jobs().await;
+    let log = admin.k.connection_inbound_log(&admin.ctx, gh, 5).await.unwrap();
+    let c = changes(json!({"change_key": "github:acme/shop:commit:abc123"})).await;
+    assert_eq!(c.len(), 1, "{log:?}");
+    let c = &c[0];
+    assert_eq!(
+        (c["provider"].clone(), c["repository"].clone(), c["kind"].clone(), c["ref"].clone(), c["title"].clone(), c["url"].clone()),
+        (
+            json!("GitHub"),
+            json!("acme/shop"),
+            json!("Commit"),
+            json!("abc123"),
+            json!(format!("{login_no}: sign in with a passkey")),
+            json!("https://github.com/acme/shop/commit/abc123")
+        )
+    );
+    assert_eq!((c["author_name"].clone(), c["author_email"].clone()), (json!("Dev One"), json!("dev@acme.test")));
+    assert!(c["happened_at"].as_str().is_some_and(|t| t.starts_with("2026-12-01")), "{c:?}");
+    assert_eq!(linked(c), [login["id"].as_str().unwrap(), cart["id"].as_str().unwrap()], "the tasks it names, an unknown number ignored");
+    assert!(linked(&changes(json!({"ref": "def456"})).await[0]).is_empty(), "a commit naming no task links none");
+
+    // same_commit_twice_one_row: the commit pushed again (another branch), and the same delivery again
+    push("d-2", json!([commit("abc123", &first), commit("fed789", &format!("{cart_no} wip"))])).await.expect("another delivery");
+    assert!(push("d-2", json!([commit("zzz000", "x")])).await.is_err(), "a delivery id is taken once");
+    jobs().await;
+    assert_eq!(changes(json!({"repository": "acme/shop", "kind": "Commit"})).await.len(), 3, "abc123, def456, fed789: each once");
+
+    // a_wrong_signature_is_refused
+    let body = json!({"repository": {"full_name": "acme/shop"}, "commits": [commit("bad000", "forged")]}).to_string();
+    let r = k.connection_inbound(gh, &hdr(&[("x-hub-signature-256", "sha256=00"), ("x-github-delivery", "d-9")]), &none, body.as_bytes()).await;
+    assert!(r.is_err(), "{r:?}");
+    jobs().await;
+    assert!(changes(json!({"ref": "bad000"})).await.is_empty());
+
+    // edited_pr_relinks: opened naming one task, edited to name the other, then merged: one row throughout
+    let prs = take_up(admin, "git_github_pull_requests", SECRET).await;
+    let pr = |delivery: &str, body_text: Value, state: &str, merged: bool| {
+        let body = json!({"action": "edited", "number": 7, "repository": {"full_name": "acme/shop"},
+                          "pull_request": {"number": 7, "title": "Passkeys", "body": body_text, "state": state, "merged": merged,
+                                           "updated_at": "2026-12-01T11:00:00Z", "html_url": "https://github.com/acme/shop/pull/7",
+                                           "head": {"ref": "feature/passkeys"}, "user": {"login": "dev1"}}})
+        .to_string();
+        let (k, sig, delivery) = (k.clone(), format!("sha256={}", signed(SECRET, &body)), delivery.to_string());
+        async move {
+            k.connection_inbound(
+                prs,
+                &hdr(&[("x-hub-signature-256", &sig), ("x-github-delivery", &delivery)]),
+                &std::collections::BTreeMap::new(),
+                body.as_bytes(),
+            )
+            .await
+        }
+    };
+    pr("p-1", json!(format!("Closes {login_no}")), "open", false).await.expect("accepted");
+    jobs().await;
+    let one = |log: Vec<Value>| async move {
+        let rows = changes(json!({"change_key": "github:acme/shop:pr:7"})).await;
+        assert_eq!(rows.len(), 1, "{log:?}");
+        rows[0].clone()
+    };
+    let p = one(admin.k.connection_inbound_log(&admin.ctx, prs, 5).await.unwrap()).await;
+    assert_eq!((p["kind"].clone(), p["state"].clone(), p["author_name"].clone()), (json!("Pull Request"), json!("open"), json!("dev1")));
+    assert_eq!(linked(&p), [login["id"].as_str().unwrap()]);
+    pr("p-2", json!(format!("Closes {cart_no}")), "open", false).await.expect("accepted");
+    jobs().await;
+    assert_eq!(linked(&one(vec![]).await), [cart["id"].as_str().unwrap()], "an edited description re-links");
+    pr("p-3", Value::Null, "closed", true).await.expect("accepted");
+    jobs().await;
+    let p = one(vec![]).await;
+    assert_eq!(p["state"], json!("merged"));
+    assert!(linked(&p).is_empty(), "no number left in the title, branch or an empty description");
+
+    // GitLab (a token, not a signature) and Forgejo (Ferrum's own forge: a hex signature without a prefix)
+    let gl = take_up(admin, "git_gitlab_merge_requests", SECRET).await;
+    let body = json!({"object_kind": "merge_request", "user": {"username": "dev2"}, "project": {"path_with_namespace": "acme/api"},
+                      "object_attributes": {"iid": 3, "title": format!("{cart_no} totals"), "description": null, "source_branch": "totals",
+                                            "state": "opened", "url": "https://gitlab.com/acme/api/-/merge_requests/3", "updated_at": "2026-12-01T12:00:00Z"}})
+    .to_string();
+    let r = k.connection_inbound(gl, &hdr(&[("x-gitlab-token", "wrong"), ("x-gitlab-event-uuid", "g-0")]), &none, body.as_bytes()).await;
+    assert!(r.is_err(), "a wrong token is refused: {r:?}");
+    k.connection_inbound(gl, &hdr(&[("x-gitlab-token", SECRET), ("x-gitlab-event-uuid", "g-1")]), &none, body.as_bytes()).await.expect("accepted");
+    let fj = take_up(admin, "git_forgejo_commits", SECRET).await;
+    let body = json!({"repository": {"full_name": "acme/infra"}, "commits": [commit("f00d01", &format!("{login_no} deploy"))]}).to_string();
+    let sig = signed(SECRET, &body);
+    k.connection_inbound(fj, &hdr(&[("x-gitea-signature", &sig), ("x-gitea-delivery", "f-1")]), &none, body.as_bytes()).await.expect("accepted");
+    jobs().await;
+    let g = changes(json!({"change_key": "gitlab:acme/api:pr:3"})).await;
+    assert_eq!(g.len(), 1, "{:?}", admin.k.connection_inbound_log(&admin.ctx, gl, 5).await);
+    assert_eq!(
+        (g[0]["provider"].clone(), g[0]["state"].clone(), linked(&g[0])),
+        (json!("GitLab"), json!("opened"), vec![cart["id"].as_str().unwrap().to_string()])
+    );
+    let f = changes(json!({"change_key": "forgejo:acme/infra:commit:f00d01"})).await;
+    assert_eq!(f.len(), 1, "{:?}", admin.k.connection_inbound_log(&admin.ctx, fj, 5).await);
+    assert_eq!(linked(&f[0]), [login["id"].as_str().unwrap()]);
+
+    // only_the_connection_writes: people read code changes and make none by hand
+    assert!(!lead.list("CodeChange", json!({"repository": "acme/shop"})).await.is_empty(), "a Projects User reads them");
+    for who in [pm, lead] {
+        let r = who.try_insert("CodeChange", json!({"change_key": "x:y:commit:1", "title": "By hand"})).await;
+        assert!(denied(&r), "{r:?}");
+    }
+
+    // erasure_blanks_author
+    admin.k.erase_personal_data(&admin.ctx, "dev@acme.test", "asked").await.expect("erased");
+    let c = &changes(json!({"change_key": "github:acme/shop:commit:abc123"})).await[0];
+    assert_eq!((c["author_name"].clone(), c["author_email"].clone()), (Value::Null, Value::Null), "{c:?}");
+    assert_eq!(c["title"], json!(format!("{login_no}: sign in with a passkey")), "the change itself stays");
 }
