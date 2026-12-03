@@ -185,6 +185,7 @@ async fn scenario() {
     import_check(&w).await;
     import_run(&w).await;
     code_changes(&w).await;
+    a_status_change_is_queued_for_the_projects_channel(&w).await;
     portfolio_dashboard(&w).await;
 }
 
@@ -1494,4 +1495,46 @@ async fn portfolio_dashboard(w: &World) {
     let outsider = admin.k.load_ctx(admin.ctx.tenant, id, None, "it".into()).await.unwrap();
     let r = builder::dashboard_read(k, &outsider, board, &serde_json::Map::new(), false).await;
     assert_eq!(r.as_ref().map_err(Error::code).unwrap_err(), "not_found", "{r:?}");
+}
+
+/// S14-5-chat: a task's status change is queued for its project's Slack channel through Comms' `chat_slack`
+/// connection; a save is never refused for it, and nothing is sent in the suite (the job is not run).
+async fn a_status_change_is_queued_for_the_projects_channel(w: &World) {
+    let pm = &reload(&w.users["pm"]).await;
+    let k = &pm.k;
+    let tenant = pm.ctx.tenant;
+    // The queued calls of this workspace to Comms' Slack post, as (channel, text), oldest first.
+    let queued = || async move {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "select payload->'call'->'inputs'->>'channel', payload->'call'->'inputs'->>'text' from job \
+             where tenant_id = $1 and kind = 'platform.connection.call' and payload->'call'->>'connection' = 'chat_slack' \
+             and payload->'call'->>'operation' = 'post' order by created_at, id",
+        )
+        .bind(tenant)
+        .fetch_all(&k.db.pool)
+        .await
+        .unwrap()
+    };
+    let website = uid(&pm.insert("Project", json!({"project_name": "Website", "company": w.cid, "proj_chat_channel": "C0123"})).await);
+    let task = pm.insert("Task", json!({"subject": "Fix login", "project": website.to_string()})).await;
+    let (fix, number) = (uid(&task), task["number"].as_str().unwrap().to_string());
+    assert!(queued().await.is_empty(), "a new task is no status change");
+    // 1. Its status moves from the To Do status to the In Progress one, with no Slack connection in the workspace.
+    let r = pm.try_update("Task", fix, json!({"status": "Working"})).await;
+    assert!(r.is_ok(), "a save is never refused for chat: {r:?}");
+    let jobs = queued().await;
+    assert_eq!(jobs, [(Some("C0123".to_string()), Some(format!("{number} Fix login: Working (Website)")))], "one call, queued");
+    // 2. The subject changes, the status does not: nothing more.
+    pm.update("Task", fix, json!({"subject": "Fix login page"})).await;
+    assert_eq!(queued().await.len(), 1, "only a status change is posted");
+    // 3. A project with no channel: nothing.
+    let quiet = uid(&pm.insert("Project", json!({"project_name": "Quiet", "company": w.cid})).await);
+    let other = uid(&pm.insert("Task", json!({"subject": "Elsewhere", "project": quiet.to_string()})).await);
+    pm.update("Task", other, json!({"status": "Working"})).await;
+    assert_eq!(queued().await.len(), 1, "a project without a channel posts nothing");
+    // 4. The first task's status changes again: a second call naming the new status.
+    pm.update("Task", fix, json!({"status": "Pending Review"})).await;
+    let jobs = queued().await;
+    assert_eq!(jobs.len(), 2, "{jobs:?}");
+    assert_eq!(jobs[1].1.as_deref(), Some(format!("{number} Fix login page: Pending Review (Website)").as_str()));
 }

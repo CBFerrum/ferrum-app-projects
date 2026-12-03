@@ -15,6 +15,8 @@ overlays:
       - {op: set_property, field: end_date, property: label, value: Expected End Date}
       - {op: add_field, after: status, field: {name: proj_priority, type: select, label: Priority, options: [Low, Medium, High, Urgent], default: Medium, in_filter: true}}
       - {op: add_field, after: proj_priority, field: {name: proj_project_manager, type: email, label: Project Manager, in_filter: true, description: Email of the user who manages the project}}
+      - {op: add_field, after: proj_project_manager, field: {name: proj_chat_channel, type: data, max_length: 80, label: Chat Channel,
+          description: "A Slack channel id (it starts with C) the project's task status changes are posted to, through the workspace's Slack connection; empty: nothing is posted"}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_private, type: check, label: Private, in_filter: true, description: "Only its team (and Projects Managers) see it and its tasks; otherwise every Projects User reads them"}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_project_type, type: link, to: ProjectType, label: Project Type, in_filter: true}}
       - {op: add_field, after: proj_project_type, field: {name: proj_task_workflow, type: link, to: TaskWorkflow, label: Task Workflow, description: "The statuses its tasks go through; empty: its type's, else the default"}}
@@ -363,6 +365,18 @@ automations:
         effects:
           - {type: message, template: projects.task_due, to: ["expr:item.user"], channels: [inapp],
              values: {task: "doc.subject", number: "doc.number", due: "doc.exp_end_date"}}
+  # S14-5-chat: a task's status change goes to its project's Slack channel through Comms' `chat_slack` connection, queued
+  # (sent after the commit, retried while Slack says later). No connection, or one turned off: the job records why; the
+  # task's save is never refused for it.
+  - name: projects_status_to_chat
+    entity: Task
+    event: updated
+    condition: "old.task_status != doc.task_status && !isEmpty(links.project.proj_chat_channel)"
+    actions:
+      - {type: call, connection: chat_slack, operation: post, queue: true,
+         inputs: {channel: "links.project.proj_chat_channel",
+                  text: "doc.number + ' ' + doc.subject + ': ' + doc.status + ' (' + links.project.project_name + ')'",
+                  blocks: "[]"}}
 
 # Code changes from a Git host (S14-5), offered turned off: an administrator takes one up in Administration,
 # Connections, stores its `hook_secret` and gives the connection's inbound address to the host as a webhook for that
