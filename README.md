@@ -136,6 +136,7 @@ Projects gives a team a board, a timeline, task trees with dependencies, weekly 
 
 - **Team.** A project lists people and their role on it: **Manager** (changes the project and its tasks), **Member** (changes its tasks), **Viewer** (reads).
 - **Sprints and backlog.** A project's managers plan **sprints** (a name, two dates, a goal), put tasks in them and estimate tasks in **points**; the **backlog** is the project's open tasks with no sprint, in its own order. **Start Sprint** makes one Active (one a project) and records the points and tasks committed; **Close Sprint** records the points and tasks done and moves every task not done to the planned sprint named, or back to the backlog. A closed sprint is kept as it closed. A project's **Backlog** tab shows the active sprint, the planned ones and the backlog, each with its tasks, points and people: a row's menu moves a task to another sprint or to the backlog and orders the backlog (to the top, up, down), its points are typed in the row, and each sprint's head starts it or closes it, choosing where its open tasks go. The board filters by sprint (any, the active one, none, or one by name).
+- **Calendar feed.** A project's managers make a **calendar feed link** (Calendar feed, on the project's page): any calendar that subscribes to it shows the project's dated tasks and milestones, each with its number, title, days and status (no people, notes or amounts). The link is shown once; making a new one stops the old, and it can be removed. Only a fingerprint of it is kept.
 - **Code changes.** Projects offers a connection for each of GitHub, GitLab and Forgejo or Gitea (pushes, and pull or merge requests), turned off: an administrator takes one up, keeps its secret and gives its address to the host as a webhook. Each commit and pull request arrives once, checked against its signature or token, and is linked to the tasks whose numbers its message, title, branch or description names (`TASK-00012`); an edited description links again. People read code changes and remove them; only the host writes them. Its author's name and address are erased with the rest of a person's data.
 - **Slack.** Slack: a project's Chat Channel gets its tasks' status changes (needs Comms' Slack connection turned on). Each change is queued in the task's save and posted after it; a save is never refused because Slack is not there.
 - **Automations.** Three come with Projects, switched on, telling people in the app only: a task that goes overdue tells its project's manager; a milestone that is completed tells the manager; a task due tomorrow that is still open tells each person on it. An administrator switches them off or edits them under Administration, Automations; their wording is under Settings, Messages.
@@ -346,7 +347,16 @@ Reports: 5 (above). Print formats: none. Scheduled jobs: marking overdue tasks, 
 | **Objectives** | A key result names the projects that move it; an objective its portfolio | Objectives installed |
 | **Business calendars** | Working days for templates, auto-schedule and capacity | A calendar in the workspace |
 | **Notifications and Home** | Assigned-to-you, missing-time reminders, My work | None |
+| **Slack** (Comms' `chat_slack` connection) | A project's Chat Channel gets its tasks' status changes, queued and posted after the save | Comms installed, its Slack connection turned on |
+| **Calendars** (any that subscribes to an address) | A project's calendar feed: its dated tasks and milestones, at a link its managers make, replace or remove | Nothing |
+| **Comms inbound routes** | Email to task (below) | Comms 0.14.0 or later |
 | **MCP and REST** | AI agents and scripts under each person's permissions | An API key or sign-in |
+
+### ✉️ Email to task
+
+In Comms, Inbound routes, add a route: channel Email, one of the workspace's addresses, target Task, operation create,
+and a mapping that gives `subject` from the message's subject, `description` from its text and `project` as the
+project's id. Each message makes one task (Comms' key per message); needs Comms 0.14.0 or later.
 
 ## 📊 How it compares
 
@@ -382,9 +392,9 @@ Projects is compared with Asana, Atlassian Jira, monday.com, Microsoft Project, 
 | Automation rules | 🟡⁷ | ✅ | ✅ | ✅ | 🟡¹ | ✅ | 🟡¹ |
 | Task approvals | ❌ | ✅ | 🟡¹ | 🟡¹ | ❌ | ✅ | 🟡¹ |
 | Status updates with project health | ✅ | ✅ | 🟡¹ | ✅ | 🟡¹ | ✅ | 🟡¹ |
-| Email to task | ❌ | ✅ | ✅ | ✅ | 🟡¹ | 🟡¹ | ✅ |
+| Email to task | 🟡¹² | ✅ | ✅ | ✅ | 🟡¹ | 🟡¹ | ✅ |
 | Slack, Teams and Git integrations | 🟡¹¹ | ✅ | ✅ | ✅ | 🟡¹ | ✅ | 🟡¹ |
-| Calendar feeds (iCalendar) | ❌ | ✅ | 🟡¹ | ✅ | 🟡¹ | ✅ | ✅ |
+| Calendar feeds (iCalendar) | ✅¹³ | ✅ | 🟡¹ | ✅ | 🟡¹ | ✅ | ✅ |
 | Import from Jira, Asana, MS Project, Excel | ✅⁸ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡¹ |
 | Native mobile apps | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡¹ |
 | Arabic and Hindi, right to left | ✅ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ | 🟡¹ |
@@ -393,7 +403,7 @@ Projects is compared with Asana, Atlassian Jira, monday.com, Microsoft Project, 
 | One data set with accounting, CRM, helpdesk and HR | ✅ | ➖ | ➖ | ➖ | ➖ | ➖ | ➖ |
 | No per-seat price | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡¹⁰ |
 
-<sub>¹ Present in some form or not confirmed; check the product and its edition. ² Named baselines on demand, each with every task's dates and hours, drawn on the timeline with each task's days after or before; no baseline of costs per task. ³ A workspace adds fields to tasks and projects; forms, lists, the task page and side panel show them, and on the board the fields marked to show in lists are on the card, those marked as filters are filters, and a choice field can be the swimlanes. ⁴ Every N days, weeks or months, on weekdays, from the due date or from completion, with sub-tasks and added fields; no yearly rule and no count of occurrences. ⁵ From allocations, task estimates and each person's hours a week, on the working days of a calendar; leave is not known. ⁶ A portfolio overview of task counts, risks and issues, and a Projects portfolio dashboard in Studio (open projects, those ending this month, open risks and issues, projects by status, budget against cost per project for managers, risks by probability and impact); no margin roll-up. ⁷ Three automations ship switched on (overdue, milestone reached, due tomorrow); an administrator adds more for the workspace. A project manager's own rules for their project are not there yet. ⁸ A task tree from a CSV file (a spreadsheet, or Jira, Asana and MS Project CSV exports) through editable mappings, checked then imported all or none; no .xlsx or .mpp reader and no import straight from another product's API. ⁹ An on-premises edition exists with a different feature set. ¹⁰ The community edition is free; the enterprise edition is priced per user. ¹¹ Commits and pull requests from GitHub, GitLab and Forgejo or Gitea (the forge Ferrum's Code app runs) are linked to the tasks they name. Slack: a project's Chat Channel gets its tasks' status changes (needs Comms' Slack connection turned on; proven queued, not seen in a real channel); no Teams yet.</sub>
+<sub>¹ Present in some form or not confirmed; check the product and its edition. ² Named baselines on demand, each with every task's dates and hours, drawn on the timeline with each task's days after or before; no baseline of costs per task. ³ A workspace adds fields to tasks and projects; forms, lists, the task page and side panel show them, and on the board the fields marked to show in lists are on the card, those marked as filters are filters, and a choice field can be the swimlanes. ⁴ Every N days, weeks or months, on weekdays, from the due date or from completion, with sub-tasks and added fields; no yearly rule and no count of occurrences. ⁵ From allocations, task estimates and each person's hours a week, on the working days of a calendar; leave is not known. ⁶ A portfolio overview of task counts, risks and issues, and a Projects portfolio dashboard in Studio (open projects, those ending this month, open risks and issues, projects by status, budget against cost per project for managers, risks by probability and impact); no margin roll-up. ⁷ Three automations ship switched on (overdue, milestone reached, due tomorrow); an administrator adds more for the workspace. A project manager's own rules for their project are not there yet. ⁸ A task tree from a CSV file (a spreadsheet, or Jira, Asana and MS Project CSV exports) through editable mappings, checked then imported all or none; no .xlsx or .mpp reader and no import straight from another product's API. ⁹ An on-premises edition exists with a different feature set. ¹⁰ The community edition is free; the enterprise edition is priced per user. ¹¹ Commits and pull requests from GitHub, GitLab and Forgejo or Gitea (the forge Ferrum's Code app runs) are linked to the tasks they name. Slack: a project's Chat Channel gets its tasks' status changes (needs Comms' Slack connection turned on; proven queued, not seen in a real channel); no Teams yet. ¹² Through a Comms inbound route (Comms 0.14.0): each message makes one task; shown with the gate's key per message (`an_email_route_makes_a_task`), not yet with Comms' route suite. ¹³ A project's dated tasks and milestones at a link shown once, replaced or removed by its managers (`a_projects_feed_lists_its_dated_tasks`).</sub>
 
 ### 🏆 Where Projects stands out
 
@@ -408,7 +418,7 @@ Projects is compared with Asana, Atlassian Jira, monday.com, Microsoft Project, 
 ### 🚧 Where the leaders are still ahead
 
 - **Agile work:** sprints, backlogs, story points, burndown and velocity.
-- **Integrations:** Teams, email to task, calendar feeds, and importing straight from another product's API.
+- **Integrations:** Teams, and importing straight from another product's API.
 - **Project health:** portfolio roll-ups of money, dates and health, dashboards.
 - **Scheduling depth:** effort-driven scheduling, Gantt export; earned value over time (a curve), not only as of today.
 - **Mobile apps and offline use.**
@@ -461,7 +471,7 @@ Projects is compared with Asana, Atlassian Jira, monday.com, Microsoft Project, 
 - [ ] **A portfolio roll-up of money, dates and health**, not only task counts.
 
 **Reaching people**
-- [ ] **Email to task** and **calendar feeds** of my tasks.
+- [ ] **Calendar feeds** of my own tasks across projects (a project's feed is there).
 - [ ] **Slack and Teams** messages on events.
 - [ ] **A mobile app** to log time and update tasks, with offline use.
 

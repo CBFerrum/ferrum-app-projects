@@ -186,6 +186,8 @@ async fn scenario() {
     import_run(&w).await;
     code_changes(&w).await;
     a_status_change_is_queued_for_the_projects_channel(&w).await;
+    a_projects_feed(&w).await;
+    an_email_route_makes_a_task(&w).await;
     portfolio_dashboard(&w).await;
 }
 
@@ -1537,4 +1539,138 @@ async fn a_status_change_is_queued_for_the_projects_channel(w: &World) {
     let jobs = queued().await;
     assert_eq!(jobs.len(), 2, "{jobs:?}");
     assert_eq!(jobs[1].1.as_deref(), Some(format!("{number} Fix login page: Pending Review (Website)").as_str()));
+}
+
+/// Projects' site called with nobody signed in (the feed) or as `who`: (status, content type, body text) or the error.
+async fn site_get(w: &World, who: Option<&U>, path: &str) -> Result<(u16, String, String)> {
+    let k = &w.admin.k;
+    let site = k.hooks.site("projects").expect("projects' endpoints").clone();
+    let req = ferrum_kernel::SiteRequest {
+        tenant: w.admin.ctx.tenant,
+        user: who.map(|u| u.ctx.clone()),
+        method: "GET".into(),
+        path: path.into(),
+        query: Default::default(),
+        headers: Default::default(),
+        body: vec![],
+        client_ip: "203.0.113.9".into(),
+    };
+    site.handle(k, req).await.map(|r| (r.status, r.content_type, String::from_utf8(r.body).unwrap()))
+}
+
+/// The site path of a feed link the action answered (`/api/site/{tenant}/projects/feed/….ics` → `/feed/….ics`).
+fn feed_path(answer: &Value) -> String {
+    let path = answer["path"].as_str().unwrap_or_else(|| panic!("a path: {answer}"));
+    let file = path.rsplit_once("/projects/").unwrap_or_else(|| panic!("{path}")).1.to_string();
+    let token = file.strip_prefix("feed/").and_then(|f| f.strip_suffix(".ics")).unwrap_or_else(|| panic!("{path}"));
+    assert!(token.len() == 64 && token.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)), "{path}");
+    format!("/{file}")
+}
+
+/// S2-PJ1: a project's dated tasks and milestones in any calendar, by a link that is shown once and can be replaced or
+/// removed; nothing else of the site opens without signing in.
+async fn a_projects_feed(w: &World) {
+    let (admin, pm, vic) = (&w.admin, &reload(&w.users["pm"]).await, &reload(&w.users["vic"]).await);
+    let k = &pm.k;
+    let website = uid(&pm
+        .insert("Project", json!({"project_name": "Feed Website", "company": w.cid, "proj_members": [{"person": "vic@acme.test", "project_role": "Viewer"}]}))
+        .await);
+    let task = |body: Value| {
+        let mut b = json!({"project": website.to_string()});
+        b.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
+        async move { pm.insert("Task", b).await }
+    };
+    task(json!({"subject": "Design", "exp_start_date": "2026-01-05", "exp_end_date": "2026-01-09", "assigned_to": [{"user": "mia@acme.test"}]})).await;
+    task(json!({"subject": "Launch", "is_milestone": true, "exp_end_date": "2026-01-15"})).await;
+    task(json!({"subject": "Someday"})).await;
+    let dropped = uid(&task(json!({"subject": "Dropped", "exp_end_date": "2026-01-20"})).await);
+    pm.update("Task", dropped, json!({"status": "Cancelled"})).await;
+
+    // a_projects_feed_lists_its_dated_tasks
+    let made = pm.action("Project", website, "make_feed_link", json!({})).await;
+    let first = feed_path(&made);
+    let (status, kind, body) = site_get(w, None, &first).await.expect("the feed, with nobody signed in");
+    assert_eq!(status, 200);
+    assert!(kind.starts_with("text/calendar"), "{kind}");
+    assert_eq!(body.matches("BEGIN:VEVENT").count(), 2, "{body}");
+    for part in ["DTSTART;VALUE=DATE:20260105", "DTEND;VALUE=DATE:20260110", "DTSTART;VALUE=DATE:20260115", "DTEND;VALUE=DATE:20260116", "SUMMARY:Milestone: "]
+    {
+        assert!(body.contains(part), "{part}: {body}");
+    }
+    assert!(body.lines().any(|l| l.starts_with("SUMMARY:") && l.trim_end().ends_with("Design")), "{body}");
+    assert!(body.lines().any(|l| l.starts_with("SUMMARY:Milestone: ") && l.contains("Launch")), "{body}");
+    for absent in ["Someday", "Dropped", "@acme.test"] {
+        assert!(!body.contains(absent), "{absent} is not in a feed: {body}");
+    }
+    // Only the token's hash is kept: the token is nowhere in the project's row.
+    let token = first.trim_start_matches("/feed/").trim_end_matches(".ics").to_string();
+    let kept: i64 = sqlx::query_scalar("select count(*) from e_project where tenant_id = $1 and to_jsonb(e_project)::text like '%' || $2 || '%'")
+        .bind(admin.ctx.tenant)
+        .bind(&token)
+        .fetch_one(&k.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0, "the token itself is never kept");
+
+    // a_wrong_token_is_not_found
+    let not_found = |r: &Result<(u16, String, String)>| matches!(r, Err(Error::NotFound(_)));
+    let mut wrong = first.clone();
+    let last = wrong.len() - ".ics".len() - 1;
+    let swapped = if &wrong[last..=last] == "0" { "1" } else { "0" };
+    wrong.replace_range(last..=last, swapped);
+    assert!(not_found(&site_get(w, None, &wrong).await), "a changed character");
+    let short = format!("/feed/{}.ics", &token[1..]);
+    let upper = format!("/feed/{}.ics", token.to_uppercase());
+    let bare = format!("/feed/{token}");
+    for bad in [short, upper, bare] {
+        assert!(not_found(&site_get(w, None, &bad).await), "{bad}");
+    }
+    let second = feed_path(&pm.action("Project", website, "make_feed_link", json!({})).await);
+    assert!(not_found(&site_get(w, None, &first).await), "a new link stops the old one");
+    assert_eq!(site_get(w, None, &second).await.expect("the new link").0, 200);
+    let read = pm.get("Project", website).await;
+    assert!(!read.contains_key("proj_feed_hash"), "the hash is not shown: {read:?}");
+    assert!(read["proj_feed_made_on"].is_string(), "{read:?}");
+    assert_eq!(pm.action("Project", website, "remove_feed_link", json!({})).await["removed"], json!(true));
+    assert!(not_found(&site_get(w, None, &second).await), "a removed link answers not found");
+    assert_eq!(pm.get("Project", website).await["proj_feed_made_on"], Value::Null);
+    // Through the gate with one key: the link is answered once; the repeat makes no second token.
+    let ask = || ferrum_kernel::capability::Invocation::new("projects.project.make_feed_link", json!({"id": website.to_string(), "params": {}})).key("feed:1");
+    let once = k.invoke(&pm.ctx, ask()).await.expect("made");
+    let again = k.invoke(&pm.ctx, ask()).await.expect("answered");
+    assert!(!once.repeated && again.repeated);
+    assert!(again.result.get("path").is_none_or(Value::is_null), "the link is shown once: {:?}", again.result);
+    let third = feed_path(&once.result);
+    assert_eq!(site_get(w, None, &third).await.expect("still the link").0, 200, "no second token was made");
+
+    // who_may_make_a_feed_link
+    assert!(denied(&vic.try_action("Project", website, "make_feed_link", json!({})).await), "a viewer makes no link");
+    let template = uid(&pm.insert("Project", json!({"project_name": "Feed Template", "company": w.cid, "proj_is_template": true})).await);
+    assert!(pm.try_action("Project", template, "make_feed_link", json!({})).await.is_err(), "a template has no feed");
+    let r = site_get(w, None, "/tasks").await;
+    assert!(matches!(&r, Err(Error::Unauthorized(m)) if m.contains("sign in first")), "{r:?}");
+}
+
+/// S2-PJ1, mail: a Comms inbound route that makes a task calls Projects' own create as the system with Comms' key per
+/// message; the same message twice makes one task.
+async fn an_email_route_makes_a_task(w: &World) {
+    let pm = &reload(&w.users["pm"]).await;
+    let k = &pm.k;
+    let website = uid(&pm.find_one("Project", json!({"project_name": "Feed Website"})).await);
+    let system = Ctx::system(pm.ctx.tenant, k.registry.schema(pm.ctx.tenant).await.unwrap());
+    let key = format!("inbound:{}:<msg-1@test>", Uuid::now_v7());
+    let ask = || {
+        ferrum_kernel::capability::Invocation::new(
+            "projects.task.create",
+            json!({"values": {"subject": "Printer on floor 2 is down", "description": "It shows E-41.", "project": website.to_string()}}),
+        )
+        .key(key.clone())
+    };
+    let first = k.invoke(&system, ask()).await.expect("a task");
+    let again = k.invoke(&system, ask()).await.expect("answered");
+    assert!(!first.repeated && again.repeated);
+    assert_eq!(first.result["id"], again.result["id"], "{:?} / {:?}", first.result, again.result);
+    let made = pm.list("Task", json!({"project": website.to_string(), "subject": "Printer on floor 2 is down"})).await;
+    assert_eq!(made.len(), 1, "one task a message");
+    assert_eq!(made[0]["status"], json!("Open"), "the project's first status");
 }

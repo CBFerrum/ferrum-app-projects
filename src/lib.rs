@@ -11,6 +11,7 @@
 
 mod billing;
 mod code;
+mod feed;
 mod importing;
 mod logic;
 mod planning;

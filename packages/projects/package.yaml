@@ -17,6 +17,10 @@ overlays:
       - {op: add_field, after: proj_priority, field: {name: proj_project_manager, type: email, label: Project Manager, in_filter: true, description: Email of the user who manages the project}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_chat_channel, type: data, max_length: 80, label: Chat Channel,
           description: "A Slack channel id (it starts with C) the project's task status changes are posted to, through the workspace's Slack connection; empty: nothing is posted"}}
+      - {op: add_field, after: proj_chat_channel, field: {name: proj_feed_hash, type: data, max_length: 64, read_only: true, hidden: true, no_copy: true,
+          description: "SHA-256 of the calendar feed link's token; the token itself is never kept"}}
+      - {op: add_field, after: proj_feed_hash, field: {name: proj_feed_made_on, type: date, read_only: true, no_copy: true, label: Calendar Feed Made On,
+          description: "The day the project's calendar feed link was made; empty: it has none"}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_private, type: check, label: Private, in_filter: true, description: "Only its team (and Projects Managers) see it and its tasks; otherwise every Projects User reads them"}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_project_type, type: link, to: ProjectType, label: Project Type, in_filter: true}}
       - {op: add_field, after: proj_project_type, field: {name: proj_task_workflow, type: link, to: TaskWorkflow, label: Task Workflow, description: "The statuses its tasks go through; empty: its type's, else the default"}}
@@ -48,6 +52,19 @@ overlays:
       - {op: add_action, action: {name: complete, label: Complete Project, permission: write, condition: "doc.status != 'Completed' && doc.status != 'Cancelled'", confirm: "Complete the project? With force, its open tasks are cancelled.",
                                   params: [{name: force, type: select, options: ["No", "Yes"], label: Cancel Its Open Tasks, description: "Yes cancels the open tasks first; No refuses while any is open"}],
                                   contract: {agent: {money: false, destructive: true, decides: true}, effect: transactional_action, returns: {type: object, properties: {status: {type: string}, cancelled_tasks: {type: integer}}}, completion: "The project is Completed; with force, its open tasks were cancelled first, each by its own save"}}}
+      - {op: add_action, action: {name: make_feed_link, label: Make Calendar Feed Link, permission: write, condition: "!doc.proj_is_template",
+          confirm: "Anyone who has the link reads this project's dated tasks and milestones in their calendar. Making a new link stops the old one.",
+          params: [],
+          contract: {agent: {money: false, destructive: false, decides: true}, effect: transactional_action,
+            returns: {type: object, properties: {path: {type: string}}},
+            answer_once: {fields: [path], then: "The link is shown once; make a new one if it is lost"},
+            completion: "The project has one calendar feed link, the one answered now; any earlier link no longer works"}}}
+      - {op: add_action, action: {name: remove_feed_link, label: Remove Calendar Feed Link, permission: write, condition: "doc.proj_feed_made_on != null",
+          confirm: "Remove the calendar feed link? Calendars that follow it stop updating.",
+          params: [],
+          contract: {agent: {money: false, destructive: true, decides: true}, effect: transactional_action,
+            returns: {type: object, properties: {removed: {type: boolean}}},
+            completion: "The project has no calendar feed link; the old link answers not found"}}}
       - {op: add_action, action: {name: set_baseline, label: Set Baseline, permission: write, condition: "!doc.proj_is_template",
                                   params: [{name: name, type: data, label: Name, required: true, description: "What to call this baseline, once in the project"}],
                                   contract: {agent: {money: false, destructive: false, decides: false}, effect: transactional_action, returns: {type: object, properties: {entity: {type: string, const: ProjectBaseline}, id: {type: string, format: uuid, x-ferrum-link: ProjectBaseline}, number: {type: [string, "null"]}, tasks: {type: integer, description: "How many tasks the baseline holds"}}},

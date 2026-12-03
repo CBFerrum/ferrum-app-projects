@@ -17,9 +17,13 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10", default-features = false }
 # Reading an imported file of tasks: quoted cells, doubled quotes, line breaks inside quotes (MIT OR Unlicense).
 csv = "1"
+# A project's calendar feed (S2-PJ1): the iCalendar file (MIT OR Apache-2.0; in the lock file through Bookings).
+icalendar = { version = "0.17", default-features = false }
 rust_decimal = { version = "1.43", features = ["serde-with-str", "maths"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The feed link token is kept as its SHA-256 only (already in the tree through the kernel).
+sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "chrono", "rust_decimal", "json", "migrate", "macros"] }
 tracing = "0.1"
 uuid = { version = "1.10", features = ["v4", "v7", "serde"] }
@@ -29,11 +33,10 @@ uuid = { version = "1.10", features = ["v4", "v7", "serde"] }
 ferrum-app-erp = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = "main" }
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
-# Signing a Git host's sample webhook calls the way the host does (both already in the tree through the kernel).
 # The dashboard Projects ships, installed and read as Studio does (S8).
 ferrum-studio = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
+# Signing a Git host's sample webhook calls the way the host does (already in the tree through the kernel).
 hmac = "0.12"
-sha2 = "0.10"
 
 [lints.clippy]
 # Deliberate patterns shared with the platform: sqlx row tuples, index-based maths, engine entry points.

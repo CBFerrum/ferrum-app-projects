@@ -117,6 +117,8 @@ impl DocHook for ProjectHook {
         match name {
             "make_sales_invoice" => crate::billing::invoice_project(hc, doc, params).await.map(Some),
             "complete" => complete(hc, doc, params).await.map(Some),
+            "make_feed_link" => crate::feed::make(hc, doc).await.map(Some),
+            "remove_feed_link" => crate::feed::remove(hc, doc).await.map(Some),
             "set_baseline" => crate::planning::take_baseline(hc, doc, params.get("name").and_then(Value::as_str).unwrap_or_default()).await.map(Some),
             "save_as_template" => crate::template::copy(hc, doc, true, params).await.map(Some),
             "create_from_template" => crate::template::copy(hc, doc, false, params).await.map(Some),

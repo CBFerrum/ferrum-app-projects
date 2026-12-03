@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { Backlog } from "./Backlog";
 import { Board } from "./Board";
 import type { Project } from "./data";
+import { FeedBody } from "./Project";
 import type { Task } from "./plan";
 import { Timeline } from "./Timeline";
 
@@ -397,5 +398,39 @@ describe("home, a project and a plate", () => {
     const qc = seeded();
     qc.setQueryData(["meta"], { version: 1, packages: [], modules: [], warnings: [], entities: [{ name: "ResourceAllocation", label: "Resource Allocation", label_plural: "Resource Allocations", kind: "master", submittable: false, permissions: { ...all, read: "own" } }] });
     expect(page(qc, <Planning />, "/plan", "/plan")).toContain("Planning is for people who plan");
+  });
+});
+
+describe("the calendar feed dialog", () => {
+  const body = (props: Partial<Parameters<typeof FeedBody>[0]>) => draw(<FeedBody busy={false} onMake={() => {}} onRemove={() => {}} {...props} />);
+
+  it("the_calendar_feed_dialog_shows_its_states", () => {
+    const none = body({});
+    expect(none).toContain("Anyone who has the link can read them.");
+    expect(none).toContain("Make link");
+    expect(none).not.toContain("Remove link");
+    const made = body({ madeOn: "2026-12-01" });
+    expect(made).toContain("A link was made on 2026-12-01. It is shown only when made.");
+    expect(made).toContain("Make a new link");
+    expect(made).toContain("The old link stops working.");
+    expect(made).toContain("Remove link");
+    const fresh = body({ madeOn: "2026-12-03", link: "https://acme.test/api/site/t/projects/feed/abc.ics" });
+    expect(fresh).toContain('value="https://acme.test/api/site/t/projects/feed/abc.ics"');
+    expect(fresh).toContain("Copy it now: it is not shown again.");
+    expect(fresh).toContain("Copy");
+    const refused = body({ error: "You may not change this project" });
+    expect(refused).toContain('role="alert"');
+    expect(refused).toContain("You may not change this project");
+    expect(body({ busy: true })).toContain('aria-busy="true"');
+  });
+
+  it("the_calendar_feed_dialog_is_keyboard_reachable", () => {
+    // Every control is a real button or field, in reading order, so Tab reaches each; the kit's Dialog closes on Escape.
+    const fresh = body({ madeOn: "2026-12-03", link: "https://acme.test/feed.ics" });
+    const order = [...fresh.matchAll(/<(button|input)\b[^>]*>([^<]*)/g)].map((m) => (m[1] === "input" ? "input" : m[2]));
+    expect(order).toEqual(["input", "Copy", "Remove link"]);
+    expect(fresh).not.toContain('tabindex="-1"');
+    const none = body({});
+    expect([...none.matchAll(/<button\b[^>]*>([^<]*)/g)].map((m) => m[1])).toEqual(["Make link"]);
   });
 });
