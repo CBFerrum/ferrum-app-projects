@@ -585,6 +585,33 @@ async fn scenario() {
     let r = pm.try_action("Project", web, "make_sales_invoice", json!({})).await;
     assert!(invalid(&r, "nothing to invoice"), "a fully billed project has nothing left: {r:?}");
 
+    // time_marked_not_billable_is_never_invoiced_whatever_its_amount: the invoice reads `is_billable` itself, not only
+    // a billing amount of nothing (proves the `l.is_billable` guard of the invoicing query).
+    let ts = uid(&alice
+        .insert("Timesheet", bad(json!([{"activity_type": dev, "project": web.to_string(), "from_time": at(d3, "20:00"), "to_time": at(d3, "21:00")}])))
+        .await);
+    alice.submit("Timesheet", ts).await;
+    let mark = |billable: bool| {
+        let pool = k.db.pool.clone();
+        async move {
+            sqlx::query("update e_timesheet__time_logs set is_billable = $3, billing_amount = 50, billing_hours = 1, billing_rate = 50 where tenant_id = $1 and parent_id = $2")
+                .bind(tenant)
+                .bind(ts)
+                .bind(billable)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    mark(false).await;
+    let r = pm.try_action("Project", web, "make_sales_invoice", json!({})).await;
+    assert!(invalid(&r, "nothing to invoice"), "time marked not billable is never invoiced, whatever its amount: {r:?}");
+    mark(true).await;
+    let draft = vid(&pm.action("Project", web, "make_sales_invoice", json!({})).await);
+    assert_eq!(dec(&acc.get("SalesInvoice", draft).await["net_total"]), n("50"));
+    pm.k.delete(&pm.ctx, "SalesInvoice", draft, None).await.expect("delete the draft");
+    alice.cancel("Timesheet", ts).await;
+
     // ───────────── milestones on the fixed price project ─────────────
     let milestone = |subject: &str, pct: &str| json!({"subject": subject, "project": erp.to_string(), "is_milestone": true, "billing_percent": pct});
     let m1 = uid(&pm.insert("Task", milestone("Go-live", "40")).await);
