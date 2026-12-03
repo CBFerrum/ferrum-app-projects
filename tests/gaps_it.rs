@@ -1278,7 +1278,11 @@ async fn code_changes(w: &World) {
     let (login, cart) = (task("Login").await, task("Cart").await);
     let (login_no, cart_no) = (login["number"].as_str().unwrap().to_string(), cart["number"].as_str().unwrap().to_string());
     let changes = |filters: Value| pm.list("CodeChange", filters);
-    let linked = |c: &Doc| c["tasks"].as_array().unwrap().iter().map(|r| r["task"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    // A list carries no table rows: a change's tasks are read on the record itself.
+    let linked = |c: &Doc| {
+        let id = uid(c);
+        async move { pm.get("CodeChange", id).await["tasks"].as_array().unwrap().iter().map(|r| r["task"].as_str().unwrap().to_string()).collect::<Vec<_>>() }
+    };
 
     // github_sample_maps, push_links_named_tasks (a push as GitHub sends it: docs.github.com webhook-events, push)
     let gh = take_up(admin, "git_github_commits", SECRET).await;
@@ -1319,8 +1323,8 @@ async fn code_changes(w: &World) {
     );
     assert_eq!((c["author_name"].clone(), c["author_email"].clone()), (json!("Dev One"), json!("dev@acme.test")));
     assert!(c["happened_at"].as_str().is_some_and(|t| t.starts_with("2026-12-01")), "{c:?}");
-    assert_eq!(linked(c), [login["id"].as_str().unwrap(), cart["id"].as_str().unwrap()], "the tasks it names, an unknown number ignored");
-    assert!(linked(&changes(json!({"ref": "def456"})).await[0]).is_empty(), "a commit naming no task links none");
+    assert_eq!(linked(c).await, [login["id"].as_str().unwrap(), cart["id"].as_str().unwrap()], "the tasks it names, an unknown number ignored");
+    assert!(linked(&changes(json!({"ref": "def456"})).await[0]).await.is_empty(), "a commit naming no task links none");
 
     // same_commit_twice_one_row: the commit pushed again (another branch), and the same delivery again
     push("d-2", json!([commit("abc123", &first), commit("fed789", &format!("{cart_no} wip"))])).await.expect("another delivery");
@@ -1371,15 +1375,15 @@ async fn code_changes(w: &World) {
     };
     let p = one(admin.k.connection_inbound_log(&admin.ctx, prs, 5).await.unwrap()).await;
     assert_eq!((p["kind"].clone(), p["state"].clone(), p["author_name"].clone()), (json!("Pull Request"), json!("open"), json!("dev1")));
-    assert_eq!(linked(&p), [login["id"].as_str().unwrap()]);
+    assert_eq!(linked(&p).await, [login["id"].as_str().unwrap()]);
     pr("p-2", json!(format!("Closes {cart_no}")), "open", false).await.expect("accepted");
     jobs().await;
-    assert_eq!(linked(&one(vec![]).await), [cart["id"].as_str().unwrap()], "an edited description re-links");
+    assert_eq!(linked(&one(vec![]).await).await, [cart["id"].as_str().unwrap()], "an edited description re-links");
     pr("p-3", Value::Null, "closed", true).await.expect("accepted");
     jobs().await;
     let p = one(vec![]).await;
     assert_eq!(p["state"], json!("merged"));
-    assert!(linked(&p).is_empty(), "no number left in the title, branch or an empty description");
+    assert!(linked(&p).await.is_empty(), "no number left in the title, branch or an empty description");
 
     // GitLab (a token, not a signature) and Forgejo (Ferrum's own forge: a hex signature without a prefix)
     let gl = take_up(admin, "git_gitlab_merge_requests", SECRET).await;
@@ -1398,12 +1402,12 @@ async fn code_changes(w: &World) {
     let g = changes(json!({"change_key": "gitlab:acme/api:pr:3"})).await;
     assert_eq!(g.len(), 1, "{:?}", admin.k.connection_inbound_log(&admin.ctx, gl, 5).await);
     assert_eq!(
-        (g[0]["provider"].clone(), g[0]["state"].clone(), linked(&g[0])),
+        (g[0]["provider"].clone(), g[0]["state"].clone(), linked(&g[0]).await),
         (json!("GitLab"), json!("opened"), vec![cart["id"].as_str().unwrap().to_string()])
     );
     let f = changes(json!({"change_key": "forgejo:acme/infra:commit:f00d01"})).await;
     assert_eq!(f.len(), 1, "{:?}", admin.k.connection_inbound_log(&admin.ctx, fj, 5).await);
-    assert_eq!(linked(&f[0]), [login["id"].as_str().unwrap()]);
+    assert_eq!(linked(&f[0]).await, [login["id"].as_str().unwrap()]);
 
     // only_the_connection_writes: people read code changes and make none by hand
     assert!(!lead.list("CodeChange", json!({"repository": "acme/shop"})).await.is_empty(), "a Projects User reads them");
