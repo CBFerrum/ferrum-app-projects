@@ -1333,7 +1333,8 @@ async fn code_changes(w: &World) {
     assert_eq!(changes(json!({"repository": "acme/shop", "kind": "Commit"})).await.len(), 3, "abc123, def456, fed789: each once");
     // two deliveries of one commit taken at once still make one row (the unique change key decides)
     push("d-3", json!([commit("race01", "race")])).await.expect("accepted");
-    push("d-4", json!([commit("race01", "race")])).await.expect("accepted");
+    // (another body: a signature without a timestamp takes one body once, whatever its delivery id)
+    push("d-4", json!([commit("race01", "race, amended")])).await.expect("accepted");
     let (a, b) = tokio::join!(k.run_jobs_once(1), k.run_jobs_once(1));
     a.unwrap();
     b.unwrap();
