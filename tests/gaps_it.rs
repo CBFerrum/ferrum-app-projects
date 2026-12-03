@@ -1440,7 +1440,7 @@ async fn portfolio_dashboard(w: &World) {
         .or_else(|| boards["rows"].as_array())
         .unwrap()
         .iter()
-        .find(|d| d["name"] == json!("Projects portfolio"))
+        .find(|d| d["label"] == json!("Projects portfolio"))
         .cloned()
         .unwrap_or_else(|| panic!("Projects portfolio is installed: {boards}"));
     assert_eq!((board["is_standard"].clone(), board["package"].clone()), (json!(true), json!("projects")), "{board}");
