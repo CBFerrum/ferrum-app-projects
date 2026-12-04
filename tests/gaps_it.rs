@@ -1480,6 +1480,9 @@ async fn portfolio_dashboard(w: &World) {
         pm.insert("ProjectIssue", json!({"title": "Bug", "project": p.to_string()})).await;
     }
 
+    // A widget is kept for the dashboard's interval and read again on `fresh` only once it is ten seconds old
+    // (Studio's cache): wait that long, as Studio's own suite does.
+    tokio::time::sleep(std::time::Duration::from_millis(10_200)).await;
     // A Projects Manager counts both projects, both risks and both issues, and sees costs.
     let seen = read(pm).await;
     for (i, add) in [("open", 2), ("ending", 2), ("risks", 2), ("issues", 2)] {

@@ -287,9 +287,11 @@ async fn staff_read_all(k: &Arc<Kernel>, w: &Ws, slug: &str) {
     for who in ["aud", "all", "sales", "pm", "lead", "mia"] {
         let c = ctx_of(k, w.tenant, w.users[who]).await;
         let p = k.get(&c, "Project", b.project, false).await.unwrap_or_else(|e| panic!("{who} reads the project: {e:?}"));
-        for f in HIDDEN_PROJECT {
-            assert!(p.contains_key(f), "{who} reads {f}: {p:?}");
+        // The calendar feed's digest is the system's own: hidden from staff as from the client.
+        for f in HIDDEN_PROJECT.iter().filter(|f| **f != "proj_feed_hash") {
+            assert!(p.contains_key(*f), "{who} reads {f}: {p:?}");
         }
+        assert!(!p.contains_key("proj_feed_hash"), "{who} does not read the feed's digest: {p:?}");
         assert!(!p["proj_members"].as_array().unwrap().is_empty());
         if who != "all" && who != "sales" {
             let t = k.get(&c, "Task", b.task, false).await.unwrap_or_else(|e| panic!("{who}: {e:?}"));
