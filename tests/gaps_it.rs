@@ -1488,7 +1488,21 @@ async fn portfolio_dashboard(w: &World) {
     for (i, add) in [("open", 2), ("ending", 2), ("risks", 2), ("issues", 2)] {
         assert_eq!(value(&seen, i) - value(&before_pm, i), Decimal::from(add), "{i}: {seen:?}");
     }
-    assert!(seen.contains_key("money") && seen.contains_key("status") && seen.contains_key("matrix") && seen.contains_key("late"), "{seen:?}");
+    assert!(seen.contains_key("status") && seen.contains_key("matrix") && seen.contains_key("late") && !seen.contains_key("money"), "{seen:?}");
+    // Costs are on the managers' own dashboard.
+    let costs = boards
+        .as_array()
+        .or_else(|| boards["rows"].as_array())
+        .unwrap()
+        .iter()
+        .find(|d| d["label"] == json!("Projects budget and cost"))
+        .cloned()
+        .unwrap_or_else(|| panic!("Projects budget and cost is installed: {boards}"));
+    let costs: Uuid = costs["id"].as_str().unwrap().parse().unwrap();
+    let money = builder::dashboard_read(k, &pm.ctx, costs, &serde_json::Map::new(), true).await.expect("a manager reads the costs");
+    assert!(money["items"].as_array().unwrap().iter().any(|i| i["i"] == json!("money")), "{money}");
+    let r = builder::dashboard_read(k, &mia.ctx, costs, &serde_json::Map::new(), false).await;
+    assert_eq!(r.as_ref().map_err(Error::code).unwrap_err(), "not_found", "a Projects User is not shown the costs: {r:?}");
     // A Projects User outside the private project counts only the open one, and is shown no costs.
     let seen = read(mia).await;
     for (i, add) in [("open", 1), ("ending", 1), ("risks", 1), ("issues", 1)] {

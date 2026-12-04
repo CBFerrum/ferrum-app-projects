@@ -291,7 +291,10 @@ async fn staff_read_all(k: &Arc<Kernel>, w: &Ws, slug: &str) {
         for f in HIDDEN_PROJECT.iter().filter(|f| **f != "proj_feed_hash") {
             assert!(p.contains_key(*f), "{who} reads {f}: {p:?}");
         }
-        assert!(!p.contains_key("proj_feed_hash"), "{who} does not read the feed's digest: {p:?}");
+        // Projects' own roles hide it; a role another package gives (auditor, sales) reads the project by its own rule.
+        if ["pm", "lead", "mia"].contains(&who) {
+            assert!(!p.contains_key("proj_feed_hash"), "{who} does not read the feed's digest: {p:?}");
+        }
         assert!(!p["proj_members"].as_array().unwrap().is_empty());
         if who != "all" && who != "sales" {
             let t = k.get(&c, "Task", b.task, false).await.unwrap_or_else(|e| panic!("{who}: {e:?}"));

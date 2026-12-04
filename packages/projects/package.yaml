@@ -598,8 +598,18 @@ studio:
         - {i: risks, x: 6, y: 0, w: 3, h: 2, type: card, card: Project risks open}
         - {i: issues, x: 9, y: 0, w: 3, h: 2, type: card, card: Project issues open}
         - {i: status, x: 0, y: 2, w: 4, h: 4, type: chart, chart: Projects by status}
-        - {i: money, x: 4, y: 2, w: 8, h: 4, type: chart, chart: Project budget against cost}
-        - {i: matrix, x: 0, y: 6, w: 6, h: 4, type: chart, chart: Project risks by probability and impact}
-        - {i: late, x: 6, y: 6, w: 6, h: 4, type: list, label: Overdue tasks, entity: Task, filters: {status: Overdue}, fields: [subject, project, exp_end_date], sort: "exp_end_date asc", limit: 10}
+        - {i: matrix, x: 4, y: 2, w: 8, h: 4, type: chart, chart: Project risks by probability and impact}
+        - {i: late, x: 0, y: 6, w: 12, h: 4, type: list, label: Overdue tasks, entity: Task, filters: {status: Overdue}, fields: [subject, project, exp_end_date], sort: "exp_end_date asc", limit: 10}
       sharing: roles
       roles: [{role: Projects Manager}, {role: Projects User}]
+  # Costs on a dashboard of their own: a dashboard lends its charts to everyone it is shared with, so the cost chart is
+  # only on one shared with Projects Managers.
+  - entity: Dashboard
+    name: Projects budget and cost
+    record:
+      module: projects
+      refresh_interval: 300
+      layout:
+        - {i: money, x: 0, y: 0, w: 12, h: 5, type: chart, chart: Project budget against cost}
+      sharing: roles
+      roles: [{role: Projects Manager}]
