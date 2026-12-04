@@ -17,8 +17,8 @@ overlays:
       - {op: add_field, after: proj_priority, field: {name: proj_project_manager, type: email, label: Project Manager, in_filter: true, description: Email of the user who manages the project}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_chat_channel, type: data, max_length: 80, label: Chat Channel,
           description: "A Slack channel id (it starts with C) the project's task status changes are posted to, through the workspace's Slack connection; empty: nothing is posted"}}
-      - {op: add_field, after: proj_chat_channel, field: {name: proj_feed_hash, type: data, max_length: 64, read_only: true, hidden: true, no_copy: true,
-          description: "SHA-256 of the calendar feed link's token; the token itself is never kept"}}
+      - {op: add_field, after: proj_chat_channel, field: {name: proj_feed_hash, type: data, max_length: 64, read_only: true, hidden: true, no_copy: true, perm_group: feed_digest,
+          description: "SHA-256 of the calendar feed link's token; the token itself is never kept. In the field group feed_digest, which no role is granted: only the system reads it"}}
       - {op: add_field, after: proj_feed_hash, field: {name: proj_feed_made_on, type: date, read_only: true, no_copy: true, label: Calendar Feed Made On,
           description: "The day the project's calendar feed link was made; empty: it has none"}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_private, type: check, label: Private, in_filter: true, description: "Only its team (and Projects Managers) see it and its tasks; otherwise every Projects User reads them"}}
@@ -95,8 +95,7 @@ roles:
   - name: Projects Manager
     description: Plans projects and tasks, sees costs, and bills customers for time and milestones.
     permissions:
-      # The calendar feed link's fingerprint is the system's own: hidden on every rule that reads a project.
-      - {entity: Project, read: true, write: true, create: true, delete: true, export: true, import: true, hide: [proj_feed_hash]}
+      - {entity: Project, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: Task, read: true, write: true, create: true, delete: true, export: true, import: true, read_groups: [billing], write_groups: [billing]}
       - {entity: Timesheet, read: true, write: true, create: true, delete: true, submit: true, cancel: true, export: true, read_groups: [costing], write_groups: [costing]}
       - {entity: TimesheetDetail, read_groups: [costing], write_groups: [costing]}
@@ -156,9 +155,9 @@ roles:
       - {entity: ResourceAllocation, read: true, if_owner: true}
       - {entity: Portfolio, read: true}
       - {entity: CodeChange, read: true}
-      - {entity: Project, read: true, where: {proj_private: false}, hide: [proj_feed_hash]}
-      - {entity: Project, read: true, via: proj_members.person, hide: [proj_feed_hash]}
-      - {entity: Project, read: true, write: true, via: proj_members.manager, hide: [proj_feed_hash]}
+      - {entity: Project, read: true, where: {proj_private: false}}
+      - {entity: Project, read: true, via: proj_members.person}
+      - {entity: Project, read: true, write: true, via: proj_members.manager}
       - {entity: Task, read: true, write: true, if_owner: true, read_groups: [billing]}
       - {entity: Task, create: true, if_owner: true, where: {project_private: false}}
       - {entity: Task, read: true, where: {project_private: false}, read_groups: [billing]}
