@@ -533,7 +533,8 @@ async fn scenario() {
         )
         .await;
     let (first, second) = (uid(&first), uid(&second));
-    let mut hold = k.db.pool.begin().await.unwrap();
+    // As the workspace (tenant rows are behind row-level security): a plain pool connection locks nothing.
+    let mut hold = k.db.tenant_tx(tenant).await.unwrap();
     let holder: i32 = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
     sqlx::query("select 1 from e_timesheet where tenant_id = $1 and id = $2 for update").bind(tenant).bind(ts3_id).execute(&mut *hold).await.unwrap();
     let submit = |si: Uuid| {
@@ -592,15 +593,18 @@ async fn scenario() {
         .await);
     alice.submit("Timesheet", ts).await;
     let mark = |billable: bool| {
-        let pool = k.db.pool.clone();
+        let k = k.clone();
         async move {
-            sqlx::query("update e_timesheet__time_logs set is_billable = $3, billing_amount = 50, billing_hours = 1, billing_rate = 50 where tenant_id = $1 and parent_id = $2")
+            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+            let done = sqlx::query("update e_timesheet__time_logs set is_billable = $3, billing_amount = 50, billing_hours = 1, billing_rate = 50 where tenant_id = $1 and parent_id = $2")
                 .bind(tenant)
                 .bind(ts)
                 .bind(billable)
-                .execute(&pool)
+                .execute(&mut *tx)
                 .await
                 .unwrap();
+            assert_eq!(done.rows_affected(), 1, "the log is marked");
+            tx.commit().await.unwrap();
         }
     };
     mark(false).await;

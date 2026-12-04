@@ -855,7 +855,11 @@ async fn shipped_automations(w: &World) {
             .flatten();
     tx.commit().await.unwrap();
     let keys: Vec<(&str, bool)> = rows.iter().map(|(k, a)| (k.as_str(), *a)).collect();
-    assert_eq!(keys, [("projects_milestone_reached", true), ("projects_task_due_tomorrow", true), ("projects_task_overdue", true)]);
+    // S14-5-chat (final packet) ships a fourth: a task's status change to the project's Slack channel.
+    assert_eq!(
+        keys,
+        [("projects_milestone_reached", true), ("projects_status_to_chat", true), ("projects_task_due_tomorrow", true), ("projects_task_overdue", true)]
+    );
     // due_tomorrow_is_scheduled
     assert_eq!(schedule.unwrap_or_default()["relative"]["field"], json!("exp_end_date"));
 
@@ -1507,15 +1511,18 @@ async fn a_status_change_is_queued_for_the_projects_channel(w: &World) {
     let tenant = pm.ctx.tenant;
     // The queued calls of this workspace to Comms' Slack post, as (channel, text), oldest first.
     let queued = || async move {
-        sqlx::query_as::<_, (Option<String>, Option<String>)>(
+        let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+        let rows = sqlx::query_as::<_, (Option<String>, Option<String>)>(
             "select payload->'call'->'inputs'->>'channel', payload->'call'->'inputs'->>'text' from job \
              where tenant_id = $1 and kind = 'platform.connection.call' and payload->'call'->>'connection' = 'chat_slack' \
              and payload->'call'->>'operation' = 'post' order by created_at, id",
         )
         .bind(tenant)
-        .fetch_all(&k.db.pool)
+        .fetch_all(&mut *tx)
         .await
-        .unwrap()
+        .unwrap();
+        tx.commit().await.unwrap();
+        rows
     };
     let website = uid(&pm.insert("Project", json!({"project_name": "Website", "company": w.cid, "proj_chat_channel": "C0123"})).await);
     let task = pm.insert("Task", json!({"subject": "Fix login", "project": website.to_string()})).await;
@@ -1604,13 +1611,18 @@ async fn a_projects_feed(w: &World) {
     }
     // Only the token's hash is kept: the token is nowhere in the project's row.
     let token = first.trim_start_matches("/feed/").trim_end_matches(".ics").to_string();
-    let kept: i64 = sqlx::query_scalar("select count(*) from e_project where tenant_id = $1 and to_jsonb(e_project)::text like '%' || $2 || '%'")
-        .bind(admin.ctx.tenant)
-        .bind(&token)
-        .fetch_one(&k.db.pool)
-        .await
-        .unwrap();
-    assert_eq!(kept, 0, "the token itself is never kept");
+    // As the workspace (row-level security): the project's row is read, and the token is nowhere in it.
+    let mut tx = k.db.tenant_tx(admin.ctx.tenant).await.unwrap();
+    let (rows, kept): (i64, i64) = sqlx::query_as(
+        "select count(*), count(*) filter (where to_jsonb(e_project)::text like '%' || $2 || '%') from e_project where tenant_id = $1 and project_name = 'Feed Website'",
+    )
+    .bind(admin.ctx.tenant)
+    .bind(&token)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!((rows, kept), (1, 0), "the token itself is never kept");
 
     // a_wrong_token_is_not_found
     let not_found = |r: &Result<(u16, String, String)>| matches!(r, Err(Error::NotFound(_)));
