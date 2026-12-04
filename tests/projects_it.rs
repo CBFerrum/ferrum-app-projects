@@ -528,7 +528,11 @@ async fn scenario() {
     let second = admin
         .insert(
             "SalesInvoice",
+            // A posting day a year earlier: another fiscal year, so another number series (SINV-{FY}-…). The two submits
+            // then share no counter row (ERP's gapless numbering on submit, Ferrum crates/kernel/src/numbering.rs
+            // `assign`, would otherwise make the second wait for the first): only Projects' own locks order them.
             json!({"company": first["company"], "customer": first["customer"], "project": first["project"], "currency": first["currency"],
+                   "posting_date": (NaiveDate::parse_from_str(first["posting_date"].as_str().unwrap(), "%Y-%m-%d").unwrap() - Duration::days(365)).to_string(),
                    "items": first["items"].as_array().unwrap().iter().map(copy).collect::<Vec<_>>()}),
         )
         .await;
@@ -565,6 +569,35 @@ async fn scenario() {
     assert_eq!(dec(&pm.get("Project", web).await["proj_billed_amount"]), n("935"), "billed once");
     acc.cancel("SalesInvoice", won).await;
     pm.k.delete(&pm.ctx, "SalesInvoice", lost, None).await.expect("delete the draft that lost");
+
+    // What an invoice made by hand may not bill (the guards behind the invoice's own checks at save and submit).
+    let log_of = |ts: Value| ts["time_logs"][0]["id"].as_str().unwrap().to_string();
+    let billable_log = log_of(acc.get("Timesheet", ts3_id).await.into());
+    let line = |logs: Value| json!({"item": svc_dev, "qty": "1", "price_list_rate": "100", "discount_percent": "0", "proj_time_logs": logs});
+    let by_hand = |extra: Value, items: Vec<Value>| {
+        let mut v = json!({"company": cid, "customer": globex, "project": web.to_string(), "items": items});
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        v
+    };
+    // an_invoice_bills_a_time_log_once: the same log on two lines is refused as it is saved
+    let r = admin.try_insert("SalesInvoice", by_hand(json!({}), vec![line(json!([billable_log])), line(json!([billable_log]))])).await;
+    assert!(field_error(&r, "proj_time_logs", "twice"), "one log, two lines: {r:?}");
+    // a_draft_timesheet_is_never_billed: time on a timesheet not yet submitted
+    let draft_ts = uid(&alice
+        .insert("Timesheet", bad(json!([{"activity_type": dev, "project": web.to_string(), "from_time": at(d3, "22:00"), "to_time": at(d3, "23:00")}])))
+        .await);
+    let draft_log = log_of(acc.get("Timesheet", draft_ts).await.into());
+    let si = uid(&admin.insert("SalesInvoice", by_hand(json!({}), vec![line(json!([draft_log]))])).await);
+    let r = acc.k.submit(&acc.ctx, "SalesInvoice", si, None).await;
+    assert!(invalid(&r, "is not submitted"), "a draft timesheet's time is not billed: {r:?}");
+    pm.k.delete(&pm.ctx, "SalesInvoice", si, None).await.expect("delete the draft");
+    alice.k.delete(&alice.ctx, "Timesheet", draft_ts, None).await.expect("delete the draft timesheet");
+    // a_credit_note_bills_no_time: a return never marks time billed
+    let si = uid(&admin.insert("SalesInvoice", by_hand(json!({"is_return": true}), vec![line(json!([billable_log]))])).await);
+    let r = acc.k.submit(&acc.ctx, "SalesInvoice", si, None).await;
+    assert!(invalid(&r, "credit note"), "a credit note bills no project time: {r:?}");
+    pm.k.delete(&pm.ctx, "SalesInvoice", si, None).await.expect("delete the draft");
+    assert_eq!(acc.get("Timesheet", ts3_id).await["time_logs"][0]["billed"], json!(false), "nothing was billed");
 
     // Cancel and amend keep the project figures exact.
     alice.cancel("Timesheet", ts1_id).await;
@@ -628,6 +661,26 @@ async fn scenario() {
     let r = pm.try_action("Task", dropped, "make_milestone_invoice", json!({})).await;
     assert!(invalid(&r, "cancelled"), "a cancelled milestone is not invoiced: {r:?}");
     pm.k.delete(&pm.ctx, "Task", dropped, None).await.expect("delete the dropped milestone");
+    // a_milestone_share_is_rounded_to_the_currency: 33.33 % and 66.67 % of 1000.01 are 333.303333 and 666.706667;
+    // each invoice line is the share at the currency's two places (333.30 and 666.71), and the two add up to the value.
+    let odd = uid(&pm
+        .insert(
+            "Project",
+            json!({"project_name": "Odd Value", "company": cid, "customer": globex, "proj_billing_method": "Fixed Price",
+                   "proj_contract_value": "1000.01", "proj_billing_item": svc_fixed}),
+        )
+        .await);
+    let mut shares = Vec::new();
+    for (subject, pct, want) in [("Third", "33.33", "333.3"), ("Rest", "66.67", "666.71")] {
+        let ms = uid(&pm.insert("Task", json!({"subject": subject, "project": odd.to_string(), "is_milestone": true, "billing_percent": pct})).await);
+        let si = acc.get("SalesInvoice", vid(&pm.action("Task", ms, "make_milestone_invoice", json!({})).await)).await;
+        assert_eq!((dec(&si["items"][0]["price_list_rate"]), dec(&si["net_total"])), (n(want), n(want)), "{subject}: {si:?}");
+        shares.push((uid(&si), dec(&si["net_total"])));
+    }
+    assert_eq!(shares.iter().map(|s| s.1).sum::<Decimal>(), n("1000.01"), "the shares add up to the contract value");
+    for (si, _) in shares {
+        pm.k.delete(&pm.ctx, "SalesInvoice", si, None).await.expect("delete the draft");
+    }
     let r = pm.try_insert("Task", json!({"subject": "Kickoff", "project": erp.to_string(), "billing_percent": "10"})).await;
     assert!(field_error(&r, "billing_percent", "only milestones"), "{r:?}");
     let r = pm.try_insert("Task", json!({"subject": "Extra", "project": web.to_string(), "is_milestone": true, "billing_percent": "10"})).await;
