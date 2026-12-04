@@ -95,9 +95,8 @@ roles:
   - name: Projects Manager
     description: Plans projects and tasks, sees costs, and bills customers for time and milestones.
     permissions:
-      - {entity: Project, read: true, write: true, create: true, delete: true, export: true, import: true}
-      # The calendar feed link's fingerprint is the system's own: nobody reads it (a rule that grants nothing, only hides).
-      - {entity: Project, hide: [proj_feed_hash]}
+      # The calendar feed link's fingerprint is the system's own: hidden on every rule that reads a project.
+      - {entity: Project, read: true, write: true, create: true, delete: true, export: true, import: true, hide: [proj_feed_hash]}
       - {entity: Task, read: true, write: true, create: true, delete: true, export: true, import: true, read_groups: [billing], write_groups: [billing]}
       - {entity: Timesheet, read: true, write: true, create: true, delete: true, submit: true, cancel: true, export: true, read_groups: [costing], write_groups: [costing]}
       - {entity: TimesheetDetail, read_groups: [costing], write_groups: [costing]}
@@ -157,11 +156,9 @@ roles:
       - {entity: ResourceAllocation, read: true, if_owner: true}
       - {entity: Portfolio, read: true}
       - {entity: CodeChange, read: true}
-      - {entity: Project, read: true, where: {proj_private: false}}
-      - {entity: Project, read: true, via: proj_members.person}
-      - {entity: Project, read: true, write: true, via: proj_members.manager}
-      # The calendar feed link's fingerprint is the system's own: nobody reads it (a rule that grants nothing, only hides).
-      - {entity: Project, hide: [proj_feed_hash]}
+      - {entity: Project, read: true, where: {proj_private: false}, hide: [proj_feed_hash]}
+      - {entity: Project, read: true, via: proj_members.person, hide: [proj_feed_hash]}
+      - {entity: Project, read: true, write: true, via: proj_members.manager, hide: [proj_feed_hash]}
       - {entity: Task, read: true, write: true, if_owner: true, read_groups: [billing]}
       - {entity: Task, create: true, if_owner: true, where: {project_private: false}}
       - {entity: Task, read: true, where: {project_private: false}, read_groups: [billing]}
@@ -180,7 +177,7 @@ roles:
     permissions:
       # What staff write for staff is hidden (platform BD-40): per record on reads, refused in filters and sorts.
       - {entity: Project, read: true, via: customer.proj_portal_people.email, where: {proj_shared: true},
-         hide: [notes, budget, proj_feed_hash, proj_members, proj_project_manager, proj_estimated_cost, proj_costing_amount, proj_baseline_cost, proj_baseline_budget, proj_health, proj_health_on]}
+         hide: [notes, budget, proj_members, proj_project_manager, proj_estimated_cost, proj_costing_amount, proj_baseline_cost, proj_baseline_budget, proj_health, proj_health_on]}
       - {entity: Task, read: true, via: project.customer.proj_portal_people.email, where: {client_visible: true, project_shared: true}, hide: [assigned_to, sprint, story_points]}
       - {entity: Timesheet, read: true, via: portal_project.customer.proj_portal_people.email, where: {portal_shared: true, status: [Submitted, Partly Billed, Billed]},
          hide: [user, note, approvers]}
