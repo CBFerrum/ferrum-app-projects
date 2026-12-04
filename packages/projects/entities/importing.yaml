@@ -19,6 +19,7 @@
 - name: TaskImportMapping
   label: Import Mapping
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   title_field: mapping_name
   description: "How a file's columns and values become tasks: which heading is the title, the parent, the dates; how the file writes a day; what its statuses and priorities mean here. One for each kind of file a workspace imports."
@@ -37,6 +38,7 @@
 - name: TaskImport
   label: Task Import
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: projects
   company_scoped: true
   numbering: {template: "IMP-{seq:5}"}
@@ -59,6 +61,7 @@
       condition: "doc.state != 'Imported'"
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {state: {type: string}, rows: {type: integer}, problems: {type: integer}}}
         completion: "No task is made. The import holds how many rows the file has and every problem that would refuse it; with none it is Checked"
     - name: run
@@ -68,6 +71,7 @@
       confirm: "Make a task in this project for every row of the file?"
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {state: {type: string}, tasks: {type: integer}}}
         completion: "Every row of the file is a task of the project, with its parent, what it waits for and its people, and the import is Imported. If any row is refused, no task is made and the import is unchanged"
   list: {columns: [number, project, mapping, state, rows_found], sort: created_at desc}

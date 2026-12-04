@@ -4,10 +4,10 @@
 // view is a link to what the sender saw.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, type ReactNode, Suspense, useCallback, useMemo } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
-import { api, ApiError, formatDecimal, todayIso, t as tr, isolate } from "@ferrum/client";
-import { Badge, EmptyState, ErrorState, ListSkeleton, PageLoading, statusTone, TabPanel, Tabs, useLiveEntity, useShellTitle } from "@ferrum/kit";
+import { api, ApiError, errorMessage, formatDecimal, newKey, todayIso, t as tr, isolate } from "@ferrum/client";
+import { Alert, Badge, Button, Dialog, EmptyState, ErrorState, ListSkeleton, PageLoading, statusTone, TabPanel, Tabs, useLiveEntity, useShellTitle } from "@ferrum/kit";
 import { Progress } from "./bits";
 import { list, loadTasks, type Project, tasksKey, useQueryState } from "./data";
 import { addDays } from "./days";
@@ -235,7 +235,10 @@ function ProjectView({ id }: { id: string }) {
     return { open: rows.filter((t) => t.status !== "Completed" && t.status !== "Cancelled").length, overdue: rows.filter((t) => late(t, day)).length };
   }, [tasks.data, day]);
   const open = useCallback((next: string | null) => setQuery({ task: next }), [setQuery]);
-  const updates = useMetaIndex().data?.entities.find((e) => e.name === "ProjectUpdate");
+  const metaIndex = useMetaIndex().data;
+  const updates = metaIndex?.entities.find((e) => e.name === "ProjectUpdate");
+  const projectMeta = metaIndex?.entities.find((e) => e.name === "Project");
+  const [feeding, setFeeding] = useState(false);
 
   if (project.error) {
     if (project.error instanceof ApiError && project.error.status === 404) {
@@ -277,6 +280,9 @@ function ProjectView({ id }: { id: string }) {
               {tr("Post an update")}
             </Link>
           )}
+          {!!projectMeta && can(projectMeta.permissions, "write") && !p.proj_is_template && (
+            <Button onClick={() => setFeeding(true)}>{tr("Calendar feed")}</Button>
+          )}
           {p.status !== "Completed" && p.status !== "Cancelled" && (
             <Link className="btn btn-primary btn-md" to={`/e/Task/new?project=${p.id}`}>
               {tr("New task")}
@@ -284,6 +290,7 @@ function ProjectView({ id }: { id: string }) {
           )}
         </div>
       </div>
+      {feeding && <FeedDialog project={p} onClose={() => setFeeding(false)} onChanged={() => void qc.invalidateQueries({ queryKey: ["projects", "project", id] })} />}
       <Overview project={p} open={counts.open} overdue={counts.overdue} />
       <Tabs id="pj" value={tab} onChange={(t) => setQuery({ tab: t === "board" ? null : t, task: null })} tabs={TABS} />
       <div className="pj-split" data-panel={task ? "" : undefined}>
@@ -311,5 +318,84 @@ function ProjectView({ id }: { id: string }) {
         {task && tasks.data && <TaskPanel id={task} project={id} tasks={tasks.data.rows} onOpen={open} onClose={() => open(null)} />}
       </div>
     </div>
+  );
+}
+
+/** What the calendar feed dialog shows: none yet, a link made earlier (never shown again), the link just made. */
+export function FeedBody({ madeOn, link, busy, error, onMake, onRemove }: { madeOn?: string | null; link?: string | null; busy: boolean; error?: string | null; onMake: () => void; onRemove: () => void }) {
+  return (
+    <div className="stack">
+      {error && <Alert tone="error">{isolate(error)}</Alert>}
+      {link ? (
+        <>
+          <label className="stack">
+            <span>{tr("The link")}</span>
+            <input className="input" readOnly value={link} aria-label={tr("The link")} onFocus={(e) => e.currentTarget.select()} />
+          </label>
+          <p className="muted">{tr("Copy it now: it is not shown again.")}</p>
+          <div className="row">
+            <Button variant="primary" onClick={() => void navigator.clipboard?.writeText(link)}>
+              {tr("Copy")}
+            </Button>
+            <Button variant="danger" loading={busy} onClick={onRemove}>
+              {tr("Remove link")}
+            </Button>
+          </div>
+        </>
+      ) : madeOn ? (
+        <>
+          <p>{tr("A link was made on {date}. It is shown only when made.", { date: madeOn })}</p>
+          <p className="muted">{tr("The old link stops working.")}</p>
+          <div className="row">
+            <Button variant="primary" loading={busy} onClick={onMake}>
+              {tr("Make a new link")}
+            </Button>
+            <Button variant="danger" loading={busy} onClick={onRemove}>
+              {tr("Remove link")}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p>{tr("Follow this project's dated tasks and milestones in any calendar. Anyone who has the link can read them.")}</p>
+          <div className="row">
+            <Button variant="primary" loading={busy} onClick={onMake}>
+              {tr("Make link")}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The project's calendar feed: make a link (shown once), make a new one (the old stops), or remove it. */
+function FeedDialog({ project, onClose, onChanged }: { project: Project; onClose: () => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [link, setLink] = useState<string | null>(null);
+  const [madeOn, setMadeOn] = useState(project.proj_feed_made_on ?? null);
+  const run = async (action: "make_feed_link" | "remove_feed_link") => {
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await api.post<{ path?: string; removed?: boolean }>(`/api/v1/Project/${project.id}/actions/${action}`, {}, { idempotencyKey: newKey() });
+      if (action === "make_feed_link") {
+        setLink(out.path ? window.location.origin + out.path : null);
+        setMadeOn(todayIso());
+      } else {
+        setLink(null);
+        setMadeOn(null);
+      }
+      onChanged();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <Dialog open onClose={onClose} title={tr("Calendar feed")}>
+      <FeedBody madeOn={madeOn} link={link} busy={busy} error={error} onMake={() => void run("make_feed_link")} onRemove={() => void run("remove_feed_link")} />
+    </Dialog>
   );
 }

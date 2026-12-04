@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.22.0
+
+Package `projects` 0.13.0: the Project fields Chat Channel, the feed's fingerprint and Calendar Feed Made On, the actions
+Make and Remove Calendar Feed Link, one automation. One new dependency, `icalendar` (MIT OR Apache-2.0; already in the
+lock file through Bookings); `sha2` moves from the tests to the app. No SQL.
+
+- **A project's calendar feed by a link.** Its managers make a link any calendar subscribes to: the project's dated
+  tasks and milestones, each with its number, title, days and status. The link is shown once and only its fingerprint
+  is kept; a new link stops the old one, and it can be removed. Nothing else of Projects opens without signing in.
+- **Task status changes to the project's Slack channel.** A project's Chat Channel gets each of its tasks' status
+  changes through Comms' Slack connection, queued in the save and posted after it; a save is never refused for it.
+- **Email to task, documented.** A Comms inbound route that makes a Task gives each message one task.
+
+## 0.21.0
+
+Package `projects` 0.12.2: `CodeChange` (with its tasks), six connection descriptions, a Studio dashboard and the agent
+blocks; package `projects_erp` 0.3.2 (contracts, agent blocks). Needs a platform with AG-4 and S8 (Ferrum 502eddf5 or later). No interface build: a code change's form and list are the records frame's.
+
+- **Code changes on tasks.** Commits and pull requests from GitHub, GitLab and Forgejo or Gitea (the forge Ferrum's Code
+  app runs) arrive through connections the package offers, each once, and are linked to the tasks whose numbers they name.
+- **Every action says what it does.** The ten older actions (Complete, the templates, the milestone and time invoices,
+  the timer, a change request's decision) are in the catalog with their effect; the records they make are links.
+- **A project's privacy and sharing reach its records through the platform** (one record at a time under its lock), not
+  by a statement of the app's own.
+- **A portfolio dashboard.** With Studio installed, Projects ships the Projects portfolio dashboard: open projects, those
+  ending this month, open risks and issues, projects by status, budget against cost per project (Projects Managers only)
+  and risks by probability and impact. Every figure counts only what the viewer may read.
+- **What an agent's call is.** Every entity and action says whether it moves money, is a person's decision or sends:
+  invoicing, completing a project, deciding a change request and changing rates wait for a person.
+- **Billed once, also under a race**: two invoices billing the same time, submitted at one moment, bill it once.
+
 ## 0.20.1
 
 Package `projects` 0.12.1 (contracts). Needs the same platform as 0.11.0. No interface or database change.

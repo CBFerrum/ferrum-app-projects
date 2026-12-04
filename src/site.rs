@@ -18,6 +18,12 @@ pub struct ProjectsSite;
 #[async_trait]
 impl Site for ProjectsSite {
     async fn handle(&self, k: &Kernel, req: SiteRequest) -> Result<SiteResponse> {
+        // A project's calendar feed is read by its link alone (S2-PJ1); everything else is for people signed in.
+        if req.method == "GET"
+            && let Some(file) = req.path.trim_matches('/').strip_prefix("feed/")
+        {
+            return crate::feed::serve(k, &req, file).await;
+        }
         let user = req.user.as_ref().ok_or_else(|| Error::Unauthorized("sign in first".into()))?;
         let out = match (req.method.as_str(), req.path.trim_matches('/')) {
             ("GET", "work") => work(k, user).await?,

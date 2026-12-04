@@ -520,6 +520,52 @@ async fn scenario() {
     assert_eq!(acc.get("Timesheet", ts4_id).await["status"], json!("Submitted"));
     acc.cancel("SalesInvoice", si2).await;
 
+    // Billed once, under a race: two drafts billing the same time submitted at one moment. The first to lock the
+    // timesheets bills it; the other then finds it billed. The timesheet is held locked until both submits wait on it.
+    let first = pm.action("Project", web, "make_sales_invoice", json!({"to_date": d1.to_string()})).await;
+    let first = acc.get("SalesInvoice", vid(&first)).await;
+    let copy = |l: &Value| json!({"item": l["item"], "qty": l["qty"], "price_list_rate": l["price_list_rate"], "discount_percent": "0", "proj_time_logs": l["proj_time_logs"]});
+    let second = admin
+        .insert(
+            "SalesInvoice",
+            json!({"company": first["company"], "customer": first["customer"], "project": first["project"], "currency": first["currency"],
+                   "items": first["items"].as_array().unwrap().iter().map(copy).collect::<Vec<_>>()}),
+        )
+        .await;
+    let (first, second) = (uid(&first), uid(&second));
+    // As the workspace (tenant rows are behind row-level security): a plain pool connection locks nothing.
+    let mut hold = k.db.tenant_tx(tenant).await.unwrap();
+    let holder: i32 = sqlx::query_scalar("select pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+    sqlx::query("select 1 from e_timesheet where tenant_id = $1 and id = $2 for update").bind(tenant).bind(ts3_id).execute(&mut *hold).await.unwrap();
+    let submit = |si: Uuid| {
+        let (k, ctx) = (acc.k.clone(), acc.ctx.clone());
+        tokio::spawn(async move { k.submit(&ctx, "SalesInvoice", si, None).await })
+    };
+    let (a, b) = (submit(first), submit(second));
+    for _ in 0..100 {
+        // Both wait: on this lock, or the second on the first (which waits on this one).
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity where datname = current_database() and pid <> $1 and cardinality(pg_blocking_pids(pid)) > 0",
+        )
+        .bind(holder)
+        .fetch_one(&k.db.pool)
+        .await
+        .unwrap();
+        if waiting >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    hold.commit().await.unwrap();
+    let (ra, rb) = (a.await.unwrap(), b.await.unwrap());
+    assert_eq!([ra.is_ok(), rb.is_ok()].iter().filter(|x| **x).count(), 1, "one invoice bills the time: {ra:?} / {rb:?}");
+    let (won, lost) = if ra.is_ok() { (first, second) } else { (second, first) };
+    let r = if ra.is_ok() { rb } else { ra };
+    assert!(invalid(&r, "already billed"), "{r:?}");
+    assert_eq!(dec(&pm.get("Project", web).await["proj_billed_amount"]), n("935"), "billed once");
+    acc.cancel("SalesInvoice", won).await;
+    pm.k.delete(&pm.ctx, "SalesInvoice", lost, None).await.expect("delete the draft that lost");
+
     // Cancel and amend keep the project figures exact.
     alice.cancel("Timesheet", ts1_id).await;
     let p = pm.get("Project", web).await;
@@ -540,12 +586,48 @@ async fn scenario() {
     let r = pm.try_action("Project", web, "make_sales_invoice", json!({})).await;
     assert!(invalid(&r, "nothing to invoice"), "a fully billed project has nothing left: {r:?}");
 
+    // time_marked_not_billable_is_never_invoiced_whatever_its_amount: the invoice reads `is_billable` itself, not only
+    // a billing amount of nothing (proves the `l.is_billable` guard of the invoicing query).
+    let ts = uid(&alice
+        .insert("Timesheet", bad(json!([{"activity_type": dev, "project": web.to_string(), "from_time": at(d3, "20:00"), "to_time": at(d3, "21:00")}])))
+        .await);
+    alice.submit("Timesheet", ts).await;
+    let mark = |billable: bool| {
+        let k = k.clone();
+        async move {
+            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+            let done = sqlx::query("update e_timesheet__time_logs set is_billable = $3, billing_amount = 50, billing_hours = 1, billing_rate = 50 where tenant_id = $1 and parent_id = $2")
+                .bind(tenant)
+                .bind(ts)
+                .bind(billable)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            assert_eq!(done.rows_affected(), 1, "the log is marked");
+            tx.commit().await.unwrap();
+        }
+    };
+    mark(false).await;
+    let r = pm.try_action("Project", web, "make_sales_invoice", json!({})).await;
+    assert!(invalid(&r, "nothing to invoice"), "time marked not billable is never invoiced, whatever its amount: {r:?}");
+    mark(true).await;
+    let draft = vid(&pm.action("Project", web, "make_sales_invoice", json!({})).await);
+    assert_eq!(dec(&acc.get("SalesInvoice", draft).await["net_total"]), n("50"));
+    pm.k.delete(&pm.ctx, "SalesInvoice", draft, None).await.expect("delete the draft");
+    alice.cancel("Timesheet", ts).await;
+
     // ───────────── milestones on the fixed price project ─────────────
     let milestone = |subject: &str, pct: &str| json!({"subject": subject, "project": erp.to_string(), "is_milestone": true, "billing_percent": pct});
     let m1 = uid(&pm.insert("Task", milestone("Go-live", "40")).await);
     let r = pm.try_insert("Task", milestone("Hypercare", "70")).await;
     assert!(field_error(&r, "billing_percent", "110%"), "milestones cannot bill more than the contract: {r:?}");
     pm.insert("Task", milestone("Hypercare", "50")).await;
+    // a_cancelled_milestone_is_never_invoiced (the action's condition does not look at the status; the invoice does)
+    let dropped = uid(&pm.insert("Task", milestone("Dropped", "5")).await);
+    pm.update("Task", dropped, json!({"status": "Cancelled"})).await;
+    let r = pm.try_action("Task", dropped, "make_milestone_invoice", json!({})).await;
+    assert!(invalid(&r, "cancelled"), "a cancelled milestone is not invoiced: {r:?}");
+    pm.k.delete(&pm.ctx, "Task", dropped, None).await.expect("delete the dropped milestone");
     let r = pm.try_insert("Task", json!({"subject": "Kickoff", "project": erp.to_string(), "billing_percent": "10"})).await;
     assert!(field_error(&r, "billing_percent", "only milestones"), "{r:?}");
     let r = pm.try_insert("Task", json!({"subject": "Extra", "project": web.to_string(), "is_milestone": true, "billing_percent": "10"})).await;
@@ -957,6 +1039,12 @@ async fn actions_keep_their_promises(k: &Arc<Kernel>, pm: &U, alice: &U, erp: Uu
     let link = |id: &str, field: &str| catalog.iter().find(|c| c.id == id).unwrap().output["properties"][field]["x-ferrum-link"].clone();
     assert_eq!(link("projects.project.set_baseline", "id"), json!("ProjectBaseline"));
     assert_eq!(link("projects.sprint.close", "moved_to"), json!("Sprint"));
+    for id in ["projects.task.make_milestone_invoice", "projects_erp.project.make_sales_invoice", "projects_erp.timesheet.make_sales_invoice"] {
+        assert_eq!(link(id, "id"), json!("SalesInvoice"), "{id}");
+    }
+    for id in ["projects.project.save_as_template", "projects.project.create_from_template"] {
+        assert_eq!(link(id, "id"), json!("Project"), "{id}");
+    }
     let rights = |id: &str| catalog.iter().find(|c| c.id == id).unwrap().permissions.clone();
     assert_eq!(rights("projects.project.complete"), ["Project:write"]);
     assert_eq!(rights("projects.change_request.approve"), ["ChangeRequest:submit"]);

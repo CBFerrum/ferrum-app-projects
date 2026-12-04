@@ -1,5 +1,5 @@
 package: projects
-version: 0.12.1
+version: 0.13.0
 label: Projects
 description: Projects with task trees, dependencies and milestones, timesheets with costing and billing, activity rates, milestone and time-and-materials invoicing, and project profitability.
 # Projects and customers are shared records; invoicing through ERP comes with the projects_erp
@@ -15,6 +15,12 @@ overlays:
       - {op: set_property, field: end_date, property: label, value: Expected End Date}
       - {op: add_field, after: status, field: {name: proj_priority, type: select, label: Priority, options: [Low, Medium, High, Urgent], default: Medium, in_filter: true}}
       - {op: add_field, after: proj_priority, field: {name: proj_project_manager, type: email, label: Project Manager, in_filter: true, description: Email of the user who manages the project}}
+      - {op: add_field, after: proj_project_manager, field: {name: proj_chat_channel, type: data, max_length: 80, label: Chat Channel,
+          description: "A Slack channel id (it starts with C) the project's task status changes are posted to, through the workspace's Slack connection; empty: nothing is posted"}}
+      - {op: add_field, after: proj_chat_channel, field: {name: proj_feed_hash, type: data, max_length: 64, read_only: true, hidden: true, no_copy: true, perm_group: feed_digest,
+          description: "SHA-256 of the calendar feed link's token; the token itself is never kept. In the field group feed_digest, which no role is granted: only the system reads it"}}
+      - {op: add_field, after: proj_feed_hash, field: {name: proj_feed_made_on, type: date, read_only: true, no_copy: true, label: Calendar Feed Made On,
+          description: "The day the project's calendar feed link was made; empty: it has none"}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_private, type: check, label: Private, in_filter: true, description: "Only its team (and Projects Managers) see it and its tasks; otherwise every Projects User reads them"}}
       - {op: add_field, after: proj_project_manager, field: {name: proj_project_type, type: link, to: ProjectType, label: Project Type, in_filter: true}}
       - {op: add_field, after: proj_project_type, field: {name: proj_task_workflow, type: link, to: TaskWorkflow, label: Task Workflow, description: "The statuses its tasks go through; empty: its type's, else the default"}}
@@ -45,20 +51,33 @@ overlays:
       - {op: add_rule, rule: {name: proj_contract_value, check: "doc.proj_billing_method != 'Fixed Price' || doc.proj_contract_value > 0.0", message: "A fixed price project needs a contract value"}}
       - {op: add_action, action: {name: complete, label: Complete Project, permission: write, condition: "doc.status != 'Completed' && doc.status != 'Cancelled'", confirm: "Complete the project? With force, its open tasks are cancelled.",
                                   params: [{name: force, type: select, options: ["No", "Yes"], label: Cancel Its Open Tasks, description: "Yes cancels the open tasks first; No refuses while any is open"}],
-                                  contract: {returns: {type: object, properties: {status: {type: string}, cancelled_tasks: {type: integer}}}, completion: "The project is Completed; with force, its open tasks were cancelled first, each by its own save"}}}
+                                  contract: {agent: {money: false, destructive: true, decides: true}, effect: transactional_action, returns: {type: object, properties: {status: {type: string}, cancelled_tasks: {type: integer}}}, completion: "The project is Completed; with force, its open tasks were cancelled first, each by its own save"}}}
+      - {op: add_action, action: {name: make_feed_link, label: Make Calendar Feed Link, permission: write, condition: "!doc.proj_is_template",
+          confirm: "Anyone who has the link reads this project's dated tasks and milestones in their calendar. Making a new link stops the old one.",
+          params: [],
+          contract: {agent: {money: false, destructive: false, decides: true}, effect: transactional_action,
+            returns: {type: object, properties: {path: {type: string}}},
+            answer_once: {fields: [path], then: "The link is shown once; make a new one if it is lost"},
+            completion: "The project has one calendar feed link, the one answered now; any earlier link no longer works"}}}
+      - {op: add_action, action: {name: remove_feed_link, label: Remove Calendar Feed Link, permission: write, condition: "doc.proj_feed_made_on != null",
+          confirm: "Remove the calendar feed link? Calendars that follow it stop updating.",
+          params: [],
+          contract: {agent: {money: false, destructive: true, decides: true}, effect: transactional_action,
+            returns: {type: object, properties: {removed: {type: boolean}}},
+            completion: "The project has no calendar feed link; the old link answers not found"}}}
       - {op: add_action, action: {name: set_baseline, label: Set Baseline, permission: write, condition: "!doc.proj_is_template",
                                   params: [{name: name, type: data, label: Name, required: true, description: "What to call this baseline, once in the project"}],
-                                  contract: {effect: transactional_action, returns: {type: object, properties: {entity: {type: string, const: ProjectBaseline}, id: {type: string, format: uuid, x-ferrum-link: ProjectBaseline}, number: {type: [string, "null"]}, tasks: {type: integer, description: "How many tasks the baseline holds"}}},
+                                  contract: {agent: {money: false, destructive: false, decides: false}, effect: transactional_action, returns: {type: object, properties: {entity: {type: string, const: ProjectBaseline}, id: {type: string, format: uuid, x-ferrum-link: ProjectBaseline}, number: {type: [string, "null"]}, tasks: {type: integer, description: "How many tasks the baseline holds"}}},
                                              completion: "A new baseline holds the project's plan figures and each task's dates and hours as they are now; the project and its tasks are unchanged"}}}
       - {op: add_action, action: {name: save_as_template, label: Save as Template, permission: write, condition: "!doc.proj_is_template",
                                   params: [{name: template_name, type: data, label: Template Name, required: true},
                                            {name: calendar, type: data, label: Business Calendar, description: "Count the tasks' days in its working days; empty: calendar days"}],
-                                  contract: {returns: {type: object, properties: {entity: {type: string}, id: {type: string, format: uuid}, number: {type: [string, "null"]}, tasks: {type: integer}}}, completion: "A new template project holds a copy of the tasks, their dependencies, estimates and the team; the source project is unchanged"}}}
+                                  contract: {agent: {money: false, destructive: false, decides: false}, effect: transactional_action, returns: {type: object, properties: {entity: {type: string, const: Project}, id: {type: string, format: uuid, x-ferrum-link: Project}, number: {type: [string, "null"]}, tasks: {type: integer}}}, completion: "A new template project holds a copy of the tasks, their dependencies, estimates and the team; the source project is unchanged"}}}
       - {op: add_action, action: {name: create_from_template, label: Create Project, permission: read, condition: "doc.proj_is_template",
                                   params: [{name: project_name, type: data, label: Project Name, required: true}, {name: start_date, type: date, label: Starts On, required: true},
                                            {name: customer, type: link, to: Customer, label: Customer},
                                            {name: calendar, type: data, label: Business Calendar, description: "Place the tasks on its working days; empty: calendar days"}],
-                                  contract: {returns: {type: object, properties: {entity: {type: string}, id: {type: string, format: uuid}, number: {type: [string, "null"]}, tasks: {type: integer}}}, completion: "A new project holds the template's tasks, dated from the start given, with its dependencies and team"}}}
+                                  contract: {agent: {money: false, destructive: false, decides: false}, effect: transactional_action, returns: {type: object, properties: {entity: {type: string, const: Project}, id: {type: string, format: uuid, x-ferrum-link: Project}, number: {type: [string, "null"]}, tasks: {type: integer}}}, completion: "A new project holds the template's tasks, dated from the start given, with its dependencies and team"}}}
       - {op: set_entity_property, property: list, value: {columns: [number, project_name, customer, status, proj_percent_complete], sort: created_at desc}}
   - entity: Customer
     ops:
@@ -69,7 +88,7 @@ modules:
     label: Projects
     icon: briefcase
     order: 50
-    items: [Project, Task, Sprint, Timesheet, ProjectRisk, ProjectIssue, ProjectUpdate, ChangeRequest, ProjectBaseline, ResourceAllocation, Portfolio, ActivityType, ActivityCost, RateCard, TaskStatus, TaskWorkflow, ProjectType, ProjectPerson, TaskImport, TaskImportMapping, ProjectsSettings, report:project_profitability, report:earned_value,
+    items: [Project, Task, Sprint, Timesheet, ProjectRisk, ProjectIssue, ProjectUpdate, ChangeRequest, ProjectBaseline, ResourceAllocation, Portfolio, ActivityType, ActivityCost, RateCard, TaskStatus, TaskWorkflow, ProjectType, ProjectPerson, TaskImport, TaskImportMapping, CodeChange, ProjectsSettings, report:project_profitability, report:earned_value,
             report:timesheet_summary, report:task_overview, report:workload, report:portfolio_overview]
 
 roles:
@@ -94,6 +113,8 @@ roles:
       - {entity: TaskImportMapping, read: true, write: true, create: true, delete: true}
       - {entity: ResourceAllocation, read: true, write: true, create: true, delete: true, export: true}
       - {entity: Portfolio, read: true, write: true, create: true, delete: true}
+      # Code changes come only from a Git host's connection (written as the system): people read and remove them.
+      - {entity: CodeChange, read: true, delete: true, export: true}
       - {entity: TaskStatus, read: true, write: true, create: true, delete: true}
       - {entity: TaskWorkflow, read: true, write: true, create: true, delete: true}
       - {entity: ProjectType, read: true, write: true, create: true, delete: true}
@@ -133,6 +154,7 @@ roles:
       - {entity: TaskImport, read: true, write: true, create: true, delete: true, via: project.proj_project_manager}
       - {entity: ResourceAllocation, read: true, if_owner: true}
       - {entity: Portfolio, read: true}
+      - {entity: CodeChange, read: true}
       - {entity: Project, read: true, where: {proj_private: false}}
       - {entity: Project, read: true, via: proj_members.person}
       - {entity: Project, read: true, write: true, via: proj_members.manager}
@@ -154,7 +176,7 @@ roles:
     permissions:
       # What staff write for staff is hidden (platform BD-40): per record on reads, refused in filters and sorts.
       - {entity: Project, read: true, via: customer.proj_portal_people.email, where: {proj_shared: true},
-         hide: [notes, budget, proj_members, proj_project_manager, proj_estimated_cost, proj_costing_amount, proj_baseline_cost, proj_baseline_budget, proj_health, proj_health_on]}
+         hide: [notes, budget, proj_feed_hash, proj_members, proj_project_manager, proj_estimated_cost, proj_costing_amount, proj_baseline_cost, proj_baseline_budget, proj_health, proj_health_on]}
       - {entity: Task, read: true, via: project.customer.proj_portal_people.email, where: {client_visible: true, project_shared: true}, hide: [assigned_to, sprint, story_points]}
       - {entity: Timesheet, read: true, via: portal_project.customer.proj_portal_people.email, where: {portal_shared: true, status: [Submitted, Partly Billed, Billed]},
          hide: [user, note, approvers]}
@@ -177,6 +199,7 @@ personal_data:
   - {entity: ProjectBaseline, match: taken_by, erase: [taken_by]}
   - {entity: ProjectUpdate, match: author, erase: [author]}
   - {entity: RateCard, match: user, retain: "Costing records"}
+  - {entity: CodeChange, match: author_email, erase: [author_name, author_email]}
 # What a workspace used to add by hand: a timesheet asks the approvers the app names (its projects' managers, or the
 # person's manager, as Projects Settings says; never the person themselves), and goes straight through when it names none.
 approvals:
@@ -359,3 +382,233 @@ automations:
         effects:
           - {type: message, template: projects.task_due, to: ["expr:item.user"], channels: [inapp],
              values: {task: "doc.subject", number: "doc.number", due: "doc.exp_end_date"}}
+  # S14-5-chat: a task's status change goes to its project's Slack channel through Comms' `chat_slack` connection, queued
+  # (sent after the commit, retried while Slack says later). No connection, or one turned off: the job records why; the
+  # task's save is never refused for it.
+  - name: projects_status_to_chat
+    entity: Task
+    event: updated
+    condition: "old.task_status != doc.task_status && !isEmpty(links.project.proj_chat_channel)"
+    actions:
+      - {type: call, connection: chat_slack, operation: post, queue: true,
+         inputs: {channel: "links.project.proj_chat_channel",
+                  text: "doc.number + ' ' + doc.subject + ': ' + doc.status + ' (' + links.project.project_name + ')'",
+                  blocks: "[]"}}
+
+# Code changes from a Git host (S14-5), offered turned off: an administrator takes one up in Administration,
+# Connections, stores its `hook_secret` and gives the connection's inbound address to the host as a webhook for that
+# one event. Each commit or pull request becomes one CodeChange (its `change_key`), linked to the tasks its text names.
+# Ferrum's own forge (Forgejo, run by Cloud for the Code app) is the Forgejo pair. Nothing is ever sent to `base`: the
+# platform asks a description to name one. No host is named in Rust: another host is another description.
+connections:
+  - name: git_github_commits
+    label: "GitHub: pushes"
+    description:
+      base: https://api.github.com
+      meta: {label: "GitHub: pushes", notes: "A repository webhook for the push event only, content type application/json, with this secret."}
+      inbound:
+        verify: {type: signature, header: x-hub-signature-256, prefix: "sha256=", secret: hook_secret}
+        delivery_header: x-github-delivery
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          items_at: /commits
+          by: {change_key: {expr: "'github:' + payload.repository.full_name + ':commit:' + item.id", required: true}}
+          set: {title: "item.message.split('\\n')[0]", text: item.message}
+          create: {provider: "'GitHub'", repository: payload.repository.full_name, kind: "'Commit'", ref: item.id, url: item.url,
+                   author_name: item.author.name, author_email: item.author.email, happened_at: item.timestamp}
+  - name: git_github_pull_requests
+    label: "GitHub: pull requests"
+    description:
+      base: https://api.github.com
+      meta: {label: "GitHub: pull requests", notes: "A repository webhook for the pull request event only, content type application/json, with this secret."}
+      inbound:
+        verify: {type: signature, header: x-hub-signature-256, prefix: "sha256=", secret: hook_secret}
+        delivery_header: x-github-delivery
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          by: {change_key: {expr: "'github:' + payload.repository.full_name + ':pr:' + string(payload.pull_request.number)", required: true}}
+          set: {title: payload.pull_request.title,
+                text: "payload.pull_request.title + '\\n' + payload.pull_request.head.ref + '\\n' + (has(payload.pull_request.body) && payload.pull_request.body != null ? payload.pull_request.body : '')",
+                state: "payload.pull_request.merged ? 'merged' : payload.pull_request.state", happened_at: payload.pull_request.updated_at}
+          create: {provider: "'GitHub'", repository: payload.repository.full_name, kind: "'Pull Request'",
+                   ref: "string(payload.pull_request.number)", url: payload.pull_request.html_url, author_name: payload.pull_request.user.login}
+  - name: git_gitlab_commits
+    label: "GitLab: pushes"
+    description:
+      base: https://gitlab.com
+      meta: {label: "GitLab: pushes", notes: "A project webhook for push events only, with this secret as its secret token. A GitLab of your own: nothing is sent to the base, so it can stay."}
+      inbound:
+        verify: {type: token, header: x-gitlab-token, secret: hook_secret}
+        delivery_header: x-gitlab-event-uuid
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          items_at: /commits
+          by: {change_key: {expr: "'gitlab:' + payload.project.path_with_namespace + ':commit:' + item.id", required: true}}
+          set: {title: "item.message.split('\\n')[0]", text: item.message}
+          create: {provider: "'GitLab'", repository: payload.project.path_with_namespace, kind: "'Commit'", ref: item.id, url: item.url,
+                   author_name: item.author.name, author_email: item.author.email, happened_at: item.timestamp}
+  - name: git_gitlab_merge_requests
+    label: "GitLab: merge requests"
+    description:
+      base: https://gitlab.com
+      meta: {label: "GitLab: merge requests", notes: "A project webhook for merge request events only, with this secret as its secret token."}
+      inbound:
+        verify: {type: token, header: x-gitlab-token, secret: hook_secret}
+        delivery_header: x-gitlab-event-uuid
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          by: {change_key: {expr: "'gitlab:' + payload.project.path_with_namespace + ':pr:' + string(payload.object_attributes.iid)", required: true}}
+          set: {title: payload.object_attributes.title,
+                text: "payload.object_attributes.title + '\\n' + payload.object_attributes.source_branch + '\\n' + (has(payload.object_attributes.description) && payload.object_attributes.description != null ? payload.object_attributes.description : '')",
+                state: payload.object_attributes.state, happened_at: payload.object_attributes.updated_at}
+          create: {provider: "'GitLab'", repository: payload.project.path_with_namespace, kind: "'Pull Request'",
+                   ref: "string(payload.object_attributes.iid)", url: payload.object_attributes.url, author_name: payload.user.username}
+  - name: git_forgejo_commits
+    label: "Forgejo or Gitea: pushes"
+    description:
+      base: https://codeberg.org
+      meta: {label: "Forgejo or Gitea: pushes", notes: "A repository webhook (Forgejo or Gitea kind) for push events only, POST, application/json, with this secret. Ferrum's own forge is one: nothing is sent to the base, so it can stay."}
+      inbound:
+        verify: {type: signature, header: x-gitea-signature, secret: hook_secret}
+        delivery_header: x-gitea-delivery
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          items_at: /commits
+          by: {change_key: {expr: "'forgejo:' + payload.repository.full_name + ':commit:' + item.id", required: true}}
+          set: {title: "item.message.split('\\n')[0]", text: item.message}
+          create: {provider: "'Forgejo'", repository: payload.repository.full_name, kind: "'Commit'", ref: item.id, url: item.url,
+                   author_name: item.author.name, author_email: item.author.email, happened_at: item.timestamp}
+  - name: git_forgejo_pull_requests
+    label: "Forgejo or Gitea: pull requests"
+    description:
+      base: https://codeberg.org
+      meta: {label: "Forgejo or Gitea: pull requests", notes: "A repository webhook (Forgejo or Gitea kind) for pull request events only, POST, application/json, with this secret."}
+      inbound:
+        verify: {type: signature, header: x-gitea-signature, secret: hook_secret}
+        delivery_header: x-gitea-delivery
+        max_bytes: 1048576
+        map:
+          entity: CodeChange
+          as: system
+          outside: true
+          by: {change_key: {expr: "'forgejo:' + payload.repository.full_name + ':pr:' + string(payload.pull_request.number)", required: true}}
+          set: {title: payload.pull_request.title,
+                text: "payload.pull_request.title + '\\n' + payload.pull_request.head.ref + '\\n' + (has(payload.pull_request.body) && payload.pull_request.body != null ? payload.pull_request.body : '')",
+                state: "payload.pull_request.merged ? 'merged' : payload.pull_request.state", happened_at: payload.pull_request.updated_at}
+          create: {provider: "'Forgejo'", repository: payload.repository.full_name, kind: "'Pull Request'",
+                   ref: "string(payload.pull_request.number)", url: payload.pull_request.html_url, author_name: payload.pull_request.user.login}
+
+# S8-A-PRJ: the portfolio dashboard Projects ships (Studio's items; they arrive when Studio is installed). Every
+# figure is read with the viewer's own rights: a private project, risk or issue counts only for its team and managers,
+# and costs are shared with Projects Managers alone.
+studio:
+  - entity: NumberCard
+    name: Projects open
+    record:
+      module: projects
+      format: int
+      description: Projects that are neither completed nor cancelled
+      spec: {entity: Project, filters: [[status, "not in", [Completed, Cancelled]], [proj_is_template, "=", false]], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: NumberCard
+    name: Projects ending this month
+    record:
+      module: projects
+      format: int
+      description: Open projects whose expected end falls in this month
+      spec: {entity: Project, filters: [[status, "not in", [Completed, Cancelled]], [proj_is_template, "=", false]], measures: [{fn: count}],
+             date_range: {field: end_date, from: start_of_month, to: end_of_month}}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: NumberCard
+    name: Project risks open
+    record:
+      module: projects
+      format: int
+      direction: Lower is better
+      spec: {entity: ProjectRisk, filters: [[status, "in", [Open, Mitigating]]], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: NumberCard
+    name: Project issues open
+    record:
+      module: projects
+      format: int
+      direction: Lower is better
+      spec: {entity: ProjectIssue, filters: [[status, "in", [Open, In Progress]]], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: DashboardChart
+    name: Projects by status
+    record:
+      module: projects
+      chart_type: donut
+      source: query
+      spec: {entity: Project, filters: [[proj_is_template, "=", false]], group_by: [{field: status}], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: DashboardChart
+    name: Project budget against cost
+    record:
+      module: projects
+      chart_type: bar
+      source: query
+      x_field: project_name
+      y_fields: ["sum(budget)", "sum(proj_costing_amount)"]
+      spec: {entity: Project, filters: [[status, "not in", [Completed, Cancelled]], [proj_is_template, "=", false]], group_by: [{field: project_name}],
+             measures: [{fn: sum, field: budget}, {fn: sum, field: proj_costing_amount}], sort: [{by: "sum(budget)", dir: desc}], limit: 20}
+      sharing: roles
+      roles: [{role: Projects Manager}]
+  - entity: DashboardChart
+    name: Project risks by probability and impact
+    record:
+      module: projects
+      chart_type: matrix
+      x_field: impact
+      group_field: probability
+      source: query
+      spec: {entity: ProjectRisk, filters: [[status, "in", [Open, Mitigating]]], group_by: [{field: impact}, {field: probability}], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  - entity: Dashboard
+    name: Projects portfolio
+    record:
+      module: projects
+      refresh_interval: 300
+      layout:
+        - {i: open, x: 0, y: 0, w: 3, h: 2, type: card, card: Projects open}
+        - {i: ending, x: 3, y: 0, w: 3, h: 2, type: card, card: Projects ending this month}
+        - {i: risks, x: 6, y: 0, w: 3, h: 2, type: card, card: Project risks open}
+        - {i: issues, x: 9, y: 0, w: 3, h: 2, type: card, card: Project issues open}
+        - {i: status, x: 0, y: 2, w: 4, h: 4, type: chart, chart: Projects by status}
+        - {i: matrix, x: 4, y: 2, w: 8, h: 4, type: chart, chart: Project risks by probability and impact}
+        - {i: late, x: 0, y: 6, w: 12, h: 4, type: list, label: Overdue tasks, entity: Task, filters: {status: Overdue}, fields: [subject, project, exp_end_date], sort: "exp_end_date asc", limit: 10}
+      sharing: roles
+      roles: [{role: Projects Manager}, {role: Projects User}]
+  # Costs on a dashboard of their own: a dashboard lends its charts to everyone it is shared with, so the cost chart is
+  # only on one shared with Projects Managers.
+  - entity: Dashboard
+    name: Projects budget and cost
+    record:
+      module: projects
+      refresh_interval: 300
+      layout:
+        - {i: money, x: 0, y: 0, w: 12, h: 5, type: chart, chart: Project budget against cost}
+      sharing: roles
+      roles: [{role: Projects Manager}]

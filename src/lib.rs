@@ -10,6 +10,8 @@
 //! timesheets recording their time through `owner_fields`.
 
 mod billing;
+mod code;
+mod feed;
 mod importing;
 mod logic;
 mod planning;
@@ -40,7 +42,8 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("Sprint", Arc::new(sprint::SprintHook))
         .register("TaskImport", Arc::new(importing::ImportHook))
         .register("Timesheet", Arc::new(timesheet::TimesheetHook))
-        .register("ActivityCost", Arc::new(timesheet::ActivityCostHook));
+        .register("ActivityCost", Arc::new(timesheet::ActivityCostHook))
+        .register("CodeChange", Arc::new(code::CodeChangeHook));
     hooks.add_site("projects", Arc::new(site::ProjectsSite));
     // Invoicing time and milestones is the `projects_erp` connector's.
     hooks.scoped(&[CONNECTOR_PACKAGE.to_string()], |h| {

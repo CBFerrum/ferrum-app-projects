@@ -37,6 +37,7 @@ export interface Project {
   proj_health?: string | null;
   proj_health_on?: string | null;
   proj_is_template?: boolean | null;
+  proj_feed_made_on?: string | null;
   _titles?: Record<string, string>;
 }
 

@@ -60,6 +60,22 @@ const SHARED_TABLES: [(&str, &str, &str, &str); 3] = [
     ("SalesInvoice", "e_sales_invoice", "project", "proj_project_shared"),
 ];
 
+/// Copies a project's flag onto each of its records in `(entity, table, link to the project, flag)` that differs, in
+/// id order under their row locks, through the kernel's derived write (no audit line or event: the project's own
+/// `update` line records the change). An entity or field the workspace lacks is skipped.
+async fn mirror(hc: &mut HookCtx<'_>, project: Uuid, (entity, table, link, flag): (&str, &str, &str, &str), value: bool) -> Result<()> {
+    if hc.ctx.schema.entity(entity).is_none_or(|e| e.field(flag).is_none()) {
+        return Ok(());
+    }
+    let sql = format!("select id from {table} where tenant_id = $1 and {link} = $2 and {flag} is distinct from $3 order by id for update");
+    let ids: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(hc.ctx.tenant).bind(project).bind(value).fetch_all(&mut **hc.tx).await?;
+    let engine = sys(hc.ctx);
+    for rid in ids {
+        hc.kernel.set_values_tx(&engine, hc.tx, entity, rid, Doc::from_iter([(flag.to_string(), json!(value))])).await?;
+    }
+    Ok(())
+}
+
 /// The project's tasks that are neither completed nor cancelled, as `(id, label)`.
 async fn open_tasks(tx: &mut Tx, tenant: Uuid, project: Uuid) -> Result<Vec<(Uuid, String)>> {
     let open: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
@@ -101,6 +117,8 @@ impl DocHook for ProjectHook {
         match name {
             "make_sales_invoice" => crate::billing::invoice_project(hc, doc, params).await.map(Some),
             "complete" => complete(hc, doc, params).await.map(Some),
+            "make_feed_link" => crate::feed::make(hc, doc).await.map(Some),
+            "remove_feed_link" => crate::feed::remove(hc, doc).await.map(Some),
             "set_baseline" => crate::planning::take_baseline(hc, doc, params.get("name").and_then(Value::as_str).unwrap_or_default()).await.map(Some),
             "save_as_template" => crate::template::copy(hc, doc, true, params).await.map(Some),
             "create_from_template" => crate::template::copy(hc, doc, false, params).await.map(Some),
@@ -116,10 +134,7 @@ impl DocHook for ProjectHook {
             && b(o, "proj_private") != private
         {
             for (entity, table) in PRIVATE_TABLES {
-                if hc.ctx.schema.entity(entity).is_some() {
-                    let sql = format!("update {table} set project_private = $3 where tenant_id = $1 and project = $2");
-                    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(hc.ctx.tenant).bind(pid).bind(private).execute(&mut **hc.tx).await?;
-                }
+                mirror(hc, pid, (entity, table, "project", "project_private"), private).await?;
             }
         }
         // The same for whether it is shared with its customer's portal people.
@@ -127,11 +142,8 @@ impl DocHook for ProjectHook {
         if let (Some(pid), Some(o)) = (id(doc, "id"), old)
             && b(o, "proj_shared") != shared
         {
-            for (entity, table, link, flag) in SHARED_TABLES {
-                if hc.ctx.schema.entity(entity).is_some_and(|e| e.field(flag).is_some()) {
-                    let sql = format!("update {table} set {flag} = $3 where tenant_id = $1 and {link} = $2");
-                    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(hc.ctx.tenant).bind(pid).bind(shared).execute(&mut **hc.tx).await?;
-                }
+            for place in SHARED_TABLES {
+                mirror(hc, pid, place, shared).await?;
             }
         }
         Ok(())
