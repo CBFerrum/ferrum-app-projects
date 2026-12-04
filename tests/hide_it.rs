@@ -149,9 +149,10 @@ async fn hide_rows(k: &Kernel, tenant: Uuid) -> Vec<(String, String, Vec<String>
         .unwrap()
 }
 
-const HIDDEN_PROJECT: [&str; 10] = [
+const HIDDEN_PROJECT: [&str; 11] = [
     "notes",
     "budget",
+    "proj_feed_hash",
     "proj_members",
     "proj_project_manager",
     "proj_estimated_cost",
