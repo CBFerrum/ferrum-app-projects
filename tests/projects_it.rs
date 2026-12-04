@@ -618,6 +618,12 @@ async fn scenario() {
     let r = pm.try_insert("Task", milestone("Hypercare", "70")).await;
     assert!(field_error(&r, "billing_percent", "110%"), "milestones cannot bill more than the contract: {r:?}");
     pm.insert("Task", milestone("Hypercare", "50")).await;
+    // a_cancelled_milestone_is_never_invoiced (the action's condition does not look at the status; the invoice does)
+    let dropped = uid(&pm.insert("Task", milestone("Dropped", "5")).await);
+    pm.update("Task", dropped, json!({"status": "Cancelled"})).await;
+    let r = pm.try_action("Task", dropped, "make_milestone_invoice", json!({})).await;
+    assert!(invalid(&r, "cancelled"), "a cancelled milestone is not invoiced: {r:?}");
+    pm.k.delete(&pm.ctx, "Task", dropped, None).await.expect("delete the dropped milestone");
     let r = pm.try_insert("Task", json!({"subject": "Kickoff", "project": erp.to_string(), "billing_percent": "10"})).await;
     assert!(field_error(&r, "billing_percent", "only milestones"), "{r:?}");
     let r = pm.try_insert("Task", json!({"subject": "Extra", "project": web.to_string(), "is_milestone": true, "billing_percent": "10"})).await;
