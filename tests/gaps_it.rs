@@ -1510,7 +1510,9 @@ async fn a_status_change_is_queued_for_the_projects_channel(w: &World) {
     let k = &pm.k;
     let tenant = pm.ctx.tenant;
     // The queued calls of this workspace to Comms' Slack post, as (channel, text), oldest first.
+    // Automations run from the outbox: deliver what the saves left there, then read the queued calls.
     let queued = || async move {
+        drain(k).await;
         let mut tx = k.db.tenant_tx(tenant).await.unwrap();
         let rows = sqlx::query_as::<_, (Option<String>, Option<String>)>(
             "select payload->'call'->'inputs'->>'channel', payload->'call'->'inputs'->>'text' from job \
