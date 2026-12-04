@@ -13,7 +13,7 @@
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
 ![TypeScript](https://img.shields.io/badge/React-TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-data-336791?style=flat-square&logo=postgresql&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-16%20Rust%20%C2%B7%20106%20UI-16a34a?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-43%20Rust%20%C2%B7%20135%20UI-16a34a?style=flat-square)
 
 ### Plan the work, log the time, and bill the client from one project record that also feeds your books.
 
@@ -39,11 +39,11 @@ Projects gives a team a board, a timeline, task trees with dependencies, weekly 
 |---|---|
 | **Version** | 0.22.0 (package `projects` 0.13.0; connector `projects-erp` 0.3.2) |
 | **Kind** | Its own interface at `/projects/` (home, project, task, my work, planning) with Ferrum's records screens for everything else |
-| **What it adds** | 30 entities (20 records, 10 small tables) and extra fields on the shared Project and Customer records, 4 roles, 1 module with 5 reports, 3 project tabs, 1 notification kind and 1 message, 3 upkeep jobs, 3 own endpoints; the ERP connector adds invoicing fields and actions. No print formats. |
+| **What it adds** | 30 entities (20 records, 10 small tables) and extra fields on the shared Project and Customer records, 4 roles, 1 module with 5 reports, 3 project tabs, 1 notification kind and 1 message, 3 upkeep jobs, 3 own endpoints; with Studio installed, 2 dashboards (4 number cards, 3 charts); the ERP connector adds invoicing fields and actions. No print formats. |
 | **Depends on** | Ferrum platform `>=0.4.0, <0.5`; the platform's `core`, `parties` and `project_records` packages |
-| **Works with** | ERP (invoicing, accounts), Helpdesk, Field Service, CRM (they link to projects), Objectives (key results name projects) |
+| **Works with** | ERP (invoicing, accounts), Helpdesk, Field Service, CRM (they link to projects), Objectives (key results name projects), Comms (Slack and email to task), Studio (dashboards) |
 | **Languages** | English, Arabic and Hindi (307 interface words and 235 names in each), right-to-left |
-| **Tests** | 16 Rust tests (against a real PostgreSQL, including package updates), 106 interface tests |
+| **Tests** | 43 Rust tests (against a real PostgreSQL, including package updates), 135 interface tests |
 | **Licence** | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -247,11 +247,19 @@ For Projects Managers:
 | **Portfolio Overview** | How each portfolio's projects stand |
 | **Earned Value** | As of today, per project: budget at completion (the latest baseline's estimated cost or budget, else the project's), planned value (the share of the baseline's tasks due by today), earned value (by % complete), actual cost (submitted time and ledger expense), schedule and cost variance, the two indices and the estimate at completion; for roles that see costs |
 
+### 📈 Dashboards
+
+With Studio installed, Projects ships two dashboards, each figure counting only what the viewer may read (a private project, risk or issue counts only for its team and managers):
+
+- **Projects portfolio** (Projects Managers and Users): open projects, projects ending this month, open risks, open issues, projects by status (donut), risks by probability and impact (matrix) and a list of overdue tasks. It refreshes every five minutes.
+- **Projects budget and cost** (Projects Managers only): budget against cost so far per open project, the twenty largest budgets. It is on a dashboard of its own because a dashboard lends its charts to everyone it is shared with.
+
 ### 🔌 For other apps and agents
 
 - `GET /api/app/projects/work` feeds Ferrum Home's My work.
 - `GET /api/app/projects/tasks?project=` gives a project's tasks with the people on each and what each waits for. `GET /api/app/projects/time?task=` gives the time logged on a task, each line with its `day` (a date, where the workspace is) and, for time logged by the clock, `at` (its start). Both read with the caller's rights.
-- Every entity has Ferrum's REST and MCP API under each person's permissions, search, an audit trail, exports and live updates.
+- Every entity has Ferrum's REST and MCP API under each person's permissions, search, a change history, exports and live updates.
+- Every entity and action declares what an agent may do with it: invoicing, completing a project, deciding a change request and changing rates wait for a person.
 - A small assistant note tells Ferrum's assistant what the records mean and suggests "Which tasks on my projects are overdue?", "How many hours were logged this week, by project?", "Which projects are over budget?" and "What time is not billed yet?".
 
 ### 🔐 Roles and permissions
@@ -350,7 +358,7 @@ Reports: 5 (above). Print formats: none. Scheduled jobs: marking overdue tasks, 
 | **Slack** (Comms' `chat_slack` connection) | A project's Chat Channel gets its tasks' status changes, queued and posted after the save | Comms installed, its Slack connection turned on |
 | **Calendars** (any that subscribes to an address) | A project's calendar feed: its dated tasks and milestones, at a link its managers make, replace or remove | Nothing |
 | **Comms inbound routes** | Email to task (below) | Comms 0.14.0 or later |
-| **MCP and REST** | AI agents and scripts under each person's permissions | An API key or sign-in |
+| **MCP and REST** | Agents and scripts under each person's permissions | An API key or sign-in |
 
 ### ✉️ Email to task
 
@@ -403,7 +411,7 @@ Projects is compared with Asana, Atlassian Jira, monday.com, Microsoft Project, 
 | One data set with accounting, CRM, helpdesk and HR | ✅ | ➖ | ➖ | ➖ | ➖ | ➖ | ➖ |
 | No per-seat price | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡¹⁰ |
 
-<sub>¹ Present in some form or not confirmed; check the product and its edition. ² Named baselines on demand, each with every task's dates and hours, drawn on the timeline with each task's days after or before; no baseline of costs per task. ³ A workspace adds fields to tasks and projects; forms, lists, the task page and side panel show them, and on the board the fields marked to show in lists are on the card, those marked as filters are filters, and a choice field can be the swimlanes. ⁴ Every N days, weeks or months, on weekdays, from the due date or from completion, with sub-tasks and added fields; no yearly rule and no count of occurrences. ⁵ From allocations, task estimates and each person's hours a week, on the working days of a calendar; leave is not known. ⁶ A portfolio overview of task counts, risks and issues, and a Projects portfolio dashboard in Studio (open projects, those ending this month, open risks and issues, projects by status, budget against cost per project for managers, risks by probability and impact); no margin roll-up. ⁷ Three automations ship switched on (overdue, milestone reached, due tomorrow); an administrator adds more for the workspace. A project manager's own rules for their project are not there yet. ⁸ A task tree from a CSV file (a spreadsheet, or Jira, Asana and MS Project CSV exports) through editable mappings, checked then imported all or none; no .xlsx or .mpp reader and no import straight from another product's API. ⁹ An on-premises edition exists with a different feature set. ¹⁰ The community edition is free; the enterprise edition is priced per user. ¹¹ Commits and pull requests from GitHub, GitLab and Forgejo or Gitea (the forge Ferrum's Code app runs) are linked to the tasks they name. Slack: a project's Chat Channel gets its tasks' status changes (needs Comms' Slack connection turned on; proven queued, not seen in a real channel); no Teams yet. ¹² Through a Comms inbound route (Comms 0.14.0): each message makes one task; shown with the gate's key per message (`an_email_route_makes_a_task`), not yet with Comms' route suite. ¹³ A project's dated tasks and milestones at a link shown once, replaced or removed by its managers (`a_projects_feed_lists_its_dated_tasks`).</sub>
+<sub>¹ Present in some form or not confirmed; check the product and its edition. ² Named baselines on demand, each with every task's dates and hours, drawn on the timeline with each task's days after or before; no baseline of costs per task. ³ A workspace adds fields to tasks and projects; forms, lists, the task page and side panel show them, and on the board the fields marked to show in lists are on the card, those marked as filters are filters, and a choice field can be the swimlanes. ⁴ Every N days, weeks or months, on weekdays, from the due date or from completion, with sub-tasks and added fields; no yearly rule and no count of occurrences. ⁵ From allocations, task estimates and each person's hours a week, on the working days of a calendar; leave is not known. ⁶ A portfolio overview of task counts, risks and issues, and a Projects portfolio dashboard in Studio (open projects, those ending this month, open risks and issues, projects by status, budget against cost per project for managers, risks by probability and impact); no margin roll-up. ⁷ Three automations ship switched on (overdue, milestone reached, due tomorrow); an administrator adds more for the workspace. A project manager's own rules for their project are not there yet. ⁸ A task tree from a CSV file (a spreadsheet, or Jira, Asana and MS Project CSV exports) through editable mappings, checked then imported all or none; no .xlsx or .mpp reader and no import straight from another product's API. ⁹ An on-premises edition exists with a different feature set. ¹⁰ The community edition is free; the enterprise edition is priced per user. ¹¹ Commits and pull requests from GitHub, GitLab and Forgejo or Gitea (the forge Ferrum's Code app runs) are linked to the tasks they name. Slack: a project's Chat Channel gets its tasks' status changes (needs Comms' Slack connection turned on; not yet seen in a real Slack channel); no Teams yet. ¹² Through a Comms inbound route (Comms 0.14.0): each message makes one task; shown with the gate's key per message. ¹³ A project's dated tasks and milestones at a link shown once, replaced or removed by its managers.</sub>
 
 ### 🏆 Where Projects stands out
 
@@ -431,9 +439,8 @@ Projects is compared with Asana, Atlassian Jira, monday.com, Microsoft Project, 
 
 ### ✅ Recently shipped
 
-- [x] **0.10.2** A time log's day is the workspace's date of its start, not UTC's; the task's time list sends it as a day.
 - [x] **0.22.0** A project's calendar feed by a link; task status changes to the project's Slack channel; email to task through a Comms route.
-- [x] **0.21.0** Code changes from GitHub, GitLab and Forgejo linked to the tasks they name; every action says what it does.
+- [x] **0.21.0** Code changes from GitHub, GitLab and Forgejo linked to the tasks they name; the Projects portfolio dashboard and a managers-only budget-against-cost chart (with Studio); every action says what it does and what an agent's call of it is; two invoices submitted at one moment bill the same time once.
 - [x] **0.20.1** Set Baseline, Start and Close Sprint, Check and Import say what they do, return and mean by done.
 - [x] **0.20.0** Import a task tree, part 2: Import makes every row a task with its tree, links and people, all or none, once; old imports and their files go after thirty days.
 - [x] **0.19.0** Import a task tree, part 1: mappings for a spreadsheet, Jira, Asana and MS Project as records; Check reads the CSV file and lists every problem row by row.
@@ -451,6 +458,7 @@ Projects is compared with Asana, Atlassian Jira, monday.com, Microsoft Project, 
 - [x] **0.11.0** Upkeep is one workspace's: needs Ferrum 0.4.0.
 - [x] **0.10.4** What is late and when a task was done follow the workspace's day, not UTC's: on saving, in the overdue job and in the task and portfolio overviews.
 - [x] **0.10.3** The task page shows each time line's day, and places time logged by the day on its day.
+- [x] **0.10.2** A time log's day is the workspace's date of its start, not UTC's; the task's time list sends it as a day.
 - [x] **0.10.1** Rebuilt on Ferrum-Frontend 06bd1a2: its start through `mountApp`, and no routes to the screens apps no longer have.
 - [x] **0.10.0** No upgrade history in the package: the SQL that gave older workspaces their task statuses is gone; the seed gives every new one.
 - [x] **0.9.1** The client portal no longer reads a shared project's notes, budget, team, manager and costs, a task's assignees, or a timesheet's person, note and rates. Needs platform 0.3.4.
@@ -499,7 +507,7 @@ Projects is compared with Asana, Atlassian Jira, monday.com, Microsoft Project, 
 - [ ] **Docs and wiki** attached to a project.
 - [ ] **Project-level automation rules** owned by the project manager.
 - [ ] **Proofing** of images and documents.
-- [ ] **Dashboards** for utilisation, budget burn, planned against actual and unbilled age.
+- [ ] **More dashboards** for utilisation, budget burn over time, planned against actual and unbilled age (the portfolio and budget-and-cost dashboards are there).
 
 ## 🚀 Install
 
